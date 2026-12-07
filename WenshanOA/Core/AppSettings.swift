@@ -102,6 +102,7 @@ final class AppSettings {
         static let username = "oa.username"
         static let pageZoom = "oa.pageZoom"
         static let autoFillBiometrics = "oa.biometrics"
+        static let hasSession = "oa.hasSession"
     }
 
     private let defaults = UserDefaults.standard
@@ -126,6 +127,12 @@ final class AppSettings {
     /// 是否允许 Face ID 解锁已保存的账号密码
     var biometricsEnabled: Bool {
         didSet { defaults.set(biometricsEnabled, forKey: Keys.autoFillBiometrics) }
+    }
+
+    /// 上次是否成功登录过（用于冷启动免登录，进入后若会话失效会自动退回登录页）
+    var hasSession: Bool {
+        get { defaults.bool(forKey: Keys.hasSession) }
+        set { defaults.set(newValue, forKey: Keys.hasSession) }
     }
 
     var savedPassword: String {

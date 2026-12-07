@@ -333,6 +333,16 @@ final class LoginViewController: UIViewController {
             refreshProxyStatus()
             let client = OALoginClient(baseURL: base)
             loginClient = client
+
+            // 上次登录过：直接用已持久化的 Cookie 进工作台，会话失效会自动退回登录页
+            if AppSettings.shared.hasSession {
+                RootCoordinator.shared.showWorkspace(
+                    baseURL: base,
+                    startURL: base.appendingPathComponent("/bsys/portal/indexAction")
+                )
+                return
+            }
+
             let settings = try await client.fetchSettings()
             needsCaptcha = settings.needsCaptcha
             captchaRow.isHidden = !needsCaptcha
@@ -456,6 +466,7 @@ final class LoginViewController: UIViewController {
                 guard let base = ProxyManager.shared.baseURL else {
                     throw OALoginError.network("本地代理已断开")
                 }
+                settings.hasSession = true
                 RootCoordinator.shared.showWorkspace(baseURL: base, sessionID: sessionID)
             } catch {
                 let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription

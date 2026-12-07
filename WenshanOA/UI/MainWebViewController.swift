@@ -5,6 +5,7 @@ import UserNotifications
 final class MainWebViewController: UIViewController {
     private let baseURL: URL
     private let sessionID: String
+    private let startURL: URL?
 
     private var webView: WKWebView!
     private let progressView = UIProgressView(progressViewStyle: .bar)
@@ -31,6 +32,15 @@ final class MainWebViewController: UIViewController {
     init(baseURL: URL, sessionID: String) {
         self.baseURL = baseURL
         self.sessionID = sessionID
+        self.startURL = nil
+        DownloadsStorage.ensureDirectory()
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    init(baseURL: URL, startURL: URL) {
+        self.baseURL = baseURL
+        self.sessionID = ""
+        self.startURL = startURL
         DownloadsStorage.ensureDirectory()
         super.init(nibName: nil, bundle: nil)
     }
@@ -225,6 +235,10 @@ final class MainWebViewController: UIViewController {
     // MARK: - 导航
 
     private func loadPortalHome() {
+        if let startURL {
+            load(url: startURL)
+            return
+        }
         let url = baseURL.appendingPathComponent("/bsys/portal/\(sessionID)/switch")
         load(url: url)
     }
@@ -358,6 +372,7 @@ final class MainWebViewController: UIViewController {
             cookies.forEach { store.delete($0) }
             DispatchQueue.main.async {
                 HTTPCookieStorage.shared.removeCookies(since: .distantPast)
+                AppSettings.shared.hasSession = false
                 RootCoordinator.shared.showLogin()
             }
         }
@@ -394,6 +409,7 @@ extension MainWebViewController: WKNavigationDelegate {
             if isLoginURL(url) {
                 decisionHandler(.cancel)
                 DispatchQueue.main.async {
+                    AppSettings.shared.hasSession = false
                     RootCoordinator.shared.showLogin(message: "会话已失效，请重新登录")
                 }
                 return

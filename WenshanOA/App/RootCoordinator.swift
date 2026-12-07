@@ -19,6 +19,11 @@ final class RootCoordinator {
         setRoot(controller)
     }
 
+    func showWorkspace(baseURL: URL, startURL: URL) {
+        let controller = MainWebViewController(baseURL: baseURL, startURL: startURL)
+        setRoot(controller)
+    }
+
     func showLogin(message: String? = nil) {
         let controller = LoginViewController()
         controller.initialMessage = message
