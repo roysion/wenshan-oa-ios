@@ -12,6 +12,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let window = UIWindow(windowScene: windowScene)
         window.overrideUserInterfaceStyle = .light
         window.rootViewController = RootCoordinator.shared.makeRootViewController()
+        RootCoordinator.shared.attach(window: window)
         window.makeKeyAndVisible()
         self.window = window
     }

@@ -3,7 +3,7 @@ import NIOCore
 
 /// 在握手阶段按需读取定长 / 直到分隔符的数据。
 /// 握手结束后必须从 pipeline 上移除，并取走剩余字节。
-final class ByteStreamReader: ChannelInboundHandler, @unchecked Sendable {
+final class ByteStreamReader: ChannelInboundHandler, RemovableChannelHandler, @unchecked Sendable {
     typealias InboundIn = ByteBuffer
     typealias OutboundOut = ByteBuffer
 

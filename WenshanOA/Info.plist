@@ -97,6 +97,10 @@
 	<string>用于快捷解锁并填写 OA 登录账号</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用于连接内网 OA 服务器或本地代理</string>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
 	<key>UIStatusBarStyle</key>
