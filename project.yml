@@ -11,6 +11,9 @@ packages:
   Citadel:
     url: https://github.com/orlandos-nl/Citadel.git
     from: 0.12.1
+  NIOSSH:
+    url: https://github.com/Wellz26/swift-nio-ssh.git
+    from: 0.3.4
 
 settings:
   base:
@@ -30,6 +33,8 @@ targets:
           - "Info.plist"
     dependencies:
       - package: Citadel
+      - package: NIOSSH
+        product: NIOSSH
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.wszjyj.oa
