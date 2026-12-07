@@ -8,11 +8,12 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "smoke ok"
+
   build:
     runs-on: macos-14
     timeout-minutes: 45
