@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -79,6 +79,20 @@ jobs:
             WenshanOA-unsigned.ipa.sha256
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish IPA to Release
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: 文山OA 未签名 IPA #${{ github.run_number }}
+          prerelease: true
+          body: |
+            自动构建产物（未签名，需自行用 Esign / 轻松签 重签后安装）。
+            提交：${{ github.sha }}
+          files: |
+            WenshanOA-unsigned.ipa
+            WenshanOA-unsigned.ipa.sha256
 
       - name: Upload build log on failure
         if: failure()
