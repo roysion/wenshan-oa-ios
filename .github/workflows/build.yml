@@ -1,0 +1,94 @@
+name: build-unsigned-ipa
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks | head -20
+
+      - name: Install XcodeGen
+        run: |
+          brew install xcodegen
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Resolve Swift packages
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project WenshanOA.xcodeproj \
+            -scheme WenshanOA \
+            -clonedSourcePackagesDirPath Packages 2>&1 | tail -40
+
+      - name: Build (no signing)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project WenshanOA.xcodeproj \
+            -scheme WenshanOA \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            -clonedSourcePackagesDirPath Packages \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            ONLY_ACTIVE_ARCH=NO \
+            | tee build.log
+
+      - name: Package unsigned IPA
+        if: success()
+        run: |
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          echo "app: $APP_PATH"
+          test -n "$APP_PATH"
+          rm -rf Payload
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          # 记录一下二进制架构，方便确认是 arm64 真机包
+          lipo -info "Payload/$(basename "$APP_PATH")/$(basename "$APP_PATH" .app)" || true
+          zip -qry WenshanOA-unsigned.ipa Payload
+          ls -lh WenshanOA-unsigned.ipa
+          shasum -a 256 WenshanOA-unsigned.ipa | tee WenshanOA-unsigned.ipa.sha256
+
+      - name: Upload IPA
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: WenshanOA-unsigned-ipa
+          path: |
+            WenshanOA-unsigned.ipa
+            WenshanOA-unsigned.ipa.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 7

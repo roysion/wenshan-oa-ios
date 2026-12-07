@@ -1,0 +1,27 @@
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xccheckout
+*.xcscmblueprint
+*.moved-aside
+WenshanOA.xcodeproj/
+
+# macOS
+.DS_Store
+
+# build output
+*.ipa
+*.dSYM.zip
+Payload/
+
+# secrets (never commit)
+.secrets/
+*.p12
+*.mobileprovision
+*.cer
+
+# logs
+*.log
+node_modules/
