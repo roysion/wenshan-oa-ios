@@ -111,8 +111,7 @@ final class RelayClientHandler: ChannelInboundHandler, @unchecked Sendable {
         var incoming = self.unwrapInboundIn(data)
 
         if piped, let upstream {
-            var buffer = incoming
-            upstream.writeAndFlush(buffer, promise: nil)
+            upstream.writeAndFlush(incoming, promise: nil)
             return
         }
 
@@ -192,20 +191,18 @@ final class RelayClientHandler: ChannelInboundHandler, @unchecked Sendable {
         piped = true
 
         if connection.leftover.readableBytes > 0 {
-            var leftover = connection.leftover
+            let leftover = connection.leftover
             connection.channel.eventLoop.execute {
                 connection.channel.pipeline.fireChannelRead(NIOAny(leftover))
-                _ = leftover
             }
         }
     }
 
     private func flushPending() {
         guard let upstream, pendingBody.readableBytes > 0 else { return }
-        var buffer = pendingBody
+        let buffer = pendingBody
         pendingBody.clear()
         upstream.writeAndFlush(buffer, promise: nil)
-        _ = buffer
     }
 
     private func respondError(context: ChannelHandlerContext?, message: String) {

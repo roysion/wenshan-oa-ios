@@ -45,11 +45,20 @@ final class SSHDialer: Dialer {
         return .passwordBased(username: config.sshUsername, password: config.sshPassword)
     }
 
-    private func ensureClient() async throws -> SSHClient {
+    private func currentClient() -> SSHClient? {
         lock.lock()
-        let existing = client
+        defer { lock.unlock() }
+        return client
+    }
+
+    private func store(client newValue: SSHClient?) {
+        lock.lock()
+        client = newValue
         lock.unlock()
-        if let existing, existing.isConnected {
+    }
+
+    private func ensureClient() async throws -> SSHClient {
+        if let existing = currentClient(), existing.isConnected {
             return existing
         }
 
@@ -66,9 +75,7 @@ final class SSHDialer: Dialer {
 
         do {
             let connected = try await SSHClient.connect(to: settings)
-            lock.lock()
-            client = connected
-            lock.unlock()
+            store(client: connected)
             return connected
         } catch {
             throw DialerError.sshFailed(error.localizedDescription)
@@ -89,18 +96,14 @@ final class SSHDialer: Dialer {
             }
             return DialedConnection(channel: channel, leftover: ByteBuffer())
         } catch {
-            lock.lock()
-            client = nil
-            lock.unlock()
+            store(client: nil)
             throw DialerError.sshFailed("打开转发通道失败：\(error.localizedDescription)")
         }
     }
 
     func close() {
-        lock.lock()
-        let existing = client
-        client = nil
-        lock.unlock()
+        let existing = currentClient()
+        store(client: nil)
         if let existing {
             Task {
                 try? await existing.close()

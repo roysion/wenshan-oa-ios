@@ -78,9 +78,8 @@ final class ByteStreamReader: ChannelInboundHandler, RemovableChannelHandler, @u
     }
 
     private func find(pattern: Data, in buffer: ByteBuffer) -> Range<Int>? {
-        let bytes = buffer.getBytes(at: buffer.readerIndex, length: buffer.readableBytes) ?? []
-        guard !bytes.isEmpty, bytes.count >= pattern.count else { return nil }
-        let haystack = [UInt8](bytes)
+        guard let raw = buffer.getBytes(at: buffer.readerIndex, length: buffer.readableBytes), !raw.isEmpty, raw.count >= pattern.count else { return nil }
+        let haystack = [UInt8](raw)
         let needle = [UInt8](pattern)
         let limit = haystack.count - needle.count
         if limit < 0 { return nil }
