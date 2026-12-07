@@ -38,7 +38,16 @@
 | 内网访问 | 直连 / SOCKS5 / HTTP 代理 / 内建 SSH 动态转发（密码或私钥） |
 | iPad | 同一套 UI 自适应分栏宽度 |
 
-## 三、构建（无需 Mac）
+## 三、直接下载安装包
+
+每次构建成功都会自动发布到 **Releases**：
+
+- 仓库：<https://github.com/roysion/wenshan-oa-ios>
+- 安装包（选最新一条）：<https://github.com/roysion/wenshan-oa-ios/releases>
+
+下载 `WenshanOA-unsigned.ipa` 后按下文「四」用 Esign / 轻松签 自签安装。
+
+## 四、构建（无需 Mac）
 
 本项目用 GitHub Actions 的 `macos-15` runner 编译，产出**未签名 IPA**：
 
@@ -48,7 +57,7 @@
 
 工程文件由 [XcodeGen](https://github.com/yonaskolb/XcodeGen) 从 `project.yml` 生成，源码里不含 `.xcodeproj`。
 
-## 四、自己签名安装（Esign / 轻松签）
+## 五、自己签名安装（Esign / 轻松签）
 
 1. 手机安装 Esign（或轻松签、TrollStore 等）；
 2. 导入你自己的 `.p12` 证书和描述文件；
@@ -57,7 +66,7 @@
 
 > Bundle ID 为 `com.wszjyj.oa`。如果证书冲突，在签名时改成自己的（如 `com.yourname.oa`），不影响功能。
 
-## 五、代理怎么配
+## 六、代理怎么配
 
 进入 App → 右上角齿轮 → 「内网访问方式」。
 
@@ -88,14 +97,14 @@ App 内直接连跳板机，不用开电脑：
 
 > 注意：请确认你有权限通过该跳板机访问 OA，遵守单位网络安全规定。
 
-## 六、已知限制
+## 七、已知限制
 
 - **公文正文的编辑/批注**：PC 端依赖 ActiveX 插件（金格/书生），iOS 无法使用。App 内可以查看正文（PDF/OFD/图片可直接预览），审批意见与流转正常。
 - **后台推送**：自签安装拿不到 APNs 权限，只有 App 在前台时轮询未读数。
 - 门户里指向 `:7073` 的「警示教育平台」等**跨端口外链**，需要该地址对手机可达，否则打不开。
 - 自签证书（免费 Apple ID）7 天需重签一次；用自备 p12 一般一年有效。
 
-## 七、目录结构
+## 八、目录结构
 
 ```
 project.yml                     XcodeGen 工程定义（依赖 Citadel = SSH 客户端）
@@ -108,6 +117,6 @@ WenshanOA/
 .github/workflows/build.yml     构建 + 发布 IPA
 ```
 
-## 八、免责声明
+## 九、免责声明
 
 本项目仅用于把本单位 OA 适配到个人 iOS 设备，方便自有账号的移动办公。请勿用于任何未授权用途；测试期间对 OA 系统只做只读访问，未修改任何数据。
