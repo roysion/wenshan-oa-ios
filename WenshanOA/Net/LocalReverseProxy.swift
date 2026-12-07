@@ -275,6 +275,15 @@ final class RelayUpstreamHandler: ChannelInboundHandler, @unchecked Sendable {
             return
         }
         var head = HTTPHeadParser.parse(text) ?? HTTPMessageHead(kind: .response(version: "HTTP/1.1", status: "200", reason: "OK"), headers: [])
+
+        // 1xx（如 100 Continue）原样转发，继续等待真正的响应头
+        if case .response(_, let status, _) = head.kind, status.hasPrefix("1") {
+            var interim = clientChannel.allocator.buffer(capacity: 512)
+            interim.writeString(head.serialized(startLine: head.serializedStartLine()))
+            clientChannel.writeAndFlush(interim, promise: nil)
+            return
+        }
+
         head.rewriteForLocal(originAuthority: originAuthority, localBase: localBase)
 
         var out = clientChannel.allocator.buffer(capacity: 2048)
