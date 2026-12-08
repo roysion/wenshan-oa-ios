@@ -5,6 +5,14 @@ final class DocListViewController: UIViewController {
     let source: OAListSource
 
     private var items: [OADocItem] = []
+    private var keywords = ""
+    private var dateFilter = DateFilter()
+    private let filterButton = UIButton(type: .system)
+    private let filterBar = UIView()
+    private var filterBarContainer: UIView?
+    private var searchWorkItem: DispatchWorkItem?
+    private let filterSummaryLabel = UILabel()
+    private var searchController: UISearchController!
     private var page = 1
     private var isLoading = false
     private var hasMore = true
@@ -33,6 +41,8 @@ final class DocListViewController: UIViewController {
         navigationController?.navigationBar.prefersLargeTitles = true
         buildTable()
         buildEmptyState()
+        buildSearch()
+        buildFilterBar()
         refresh()
     }
 
@@ -61,6 +71,96 @@ final class DocListViewController: UIViewController {
             spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             spinner.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
         ])
+    }
+
+    private func buildSearch() {
+        searchController = UISearchController(searchResultsController: nil)
+        searchController.searchResultsUpdater = self
+        searchController.obscuresBackgroundDuringPresentation = false
+        searchController.searchBar.placeholder = "搜索文件标题"
+        searchController.searchBar.searchBarStyle = .minimal
+        navigationItem.searchController = searchController
+        navigationItem.hidesSearchBarWhenScrolling = false
+        definesPresentationContext = true
+
+        var configuration = UIButton.Configuration.plain()
+        configuration.image = UIImage(systemName: "line.3.horizontal.decrease.circle")
+        configuration.baseForegroundColor = Theme.text
+        filterButton.configuration = configuration
+        filterButton.addTarget(self, action: #selector(didTapFilter), for: .touchUpInside)
+        filterButton.frame = CGRect(x: 0, y: 0, width: 32, height: 32)
+        navigationItem.rightBarButtonItem = UIBarButtonItem(customView: filterButton)
+    }
+
+    private func buildFilterBar() {
+        filterBar.backgroundColor = Theme.brand.withAlphaComponent(0.08)
+        filterBar.layer.cornerRadius = 8
+        filterBar.isHidden = true
+        filterBar.translatesAutoresizingMaskIntoConstraints = false
+
+        filterSummaryLabel.font = .systemFont(ofSize: 12)
+        filterSummaryLabel.textColor = Theme.brand
+        filterSummaryLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let clear = UIButton(type: .system)
+        clear.setTitle("清除", for: .normal)
+        clear.titleLabel?.font = .systemFont(ofSize: 12)
+        clear.tintColor = Theme.brand
+        clear.addTarget(self, action: #selector(didTapClearFilter), for: .touchUpInside)
+        clear.translatesAutoresizingMaskIntoConstraints = false
+
+        filterBar.addSubview(filterSummaryLabel)
+        filterBar.addSubview(clear)
+        NSLayoutConstraint.activate([
+            filterSummaryLabel.leadingAnchor.constraint(equalTo: filterBar.leadingAnchor, constant: 10),
+            filterSummaryLabel.centerYAnchor.constraint(equalTo: filterBar.centerYAnchor),
+            clear.trailingAnchor.constraint(equalTo: filterBar.trailingAnchor, constant: -10),
+            clear.centerYAnchor.constraint(equalTo: filterBar.centerYAnchor),
+        ])
+
+        let container = UIView()
+        container.addSubview(filterBar)
+        container.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: 44)
+        filterBar.frame = CGRect(x: 16, y: 6, width: max(0, view.bounds.width - 32), height: 32)
+        filterBar.autoresizingMask = [.flexibleWidth]
+        filterBarContainer = container
+    }
+
+    @objc private func didTapFilter() {
+        Haptics.tap()
+        let controller = DateFilterViewController(filter: dateFilter)
+        controller.onApply = { [weak self] filter in
+            guard let self else { return }
+            self.dateFilter = filter
+            self.refresh()
+        }
+        controller.onReset = { [weak self] in
+            self?.dateFilter = DateFilter()
+            self?.refresh()
+        }
+        let nav = UINavigationController(rootViewController: controller)
+        if let sheet = nav.sheetPresentationController {
+            sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
+        }
+        present(nav, animated: true)
+    }
+
+    @objc private func didTapClearFilter() {
+        dateFilter = DateFilter()
+        refresh()
+    }
+
+    private func updateFilterBar() {
+        let visible = dateFilter.isActive
+        if visible {
+            guard let container = filterBarContainer else { return }
+            container.frame.size.width = tableView.bounds.width
+            filterSummaryLabel.text = "日期筛选：\(dateFilter.summary)"
+            tableView.tableHeaderView = container
+        } else {
+            tableView.tableHeaderView = nil
+        }
     }
 
     private func buildEmptyState() {
@@ -117,6 +217,9 @@ final class DocListViewController: UIViewController {
         hasMore = true
         let current = source
         let context = OASession.shared.context
+        let keyword = keywords
+        let filterActive = dateFilter.isActive
+        let requestedRows = filterActive ? 200 : 20
         guard let api = OASession.shared.api else {
             isLoading = false
             refreshControl.endRefreshing()
@@ -128,16 +231,17 @@ final class DocListViewController: UIViewController {
                 refreshControl.endRefreshing()
             }
             do {
-                let fetched = try await api.fetchDocuments(source: current, page: 1, rows: 20, context: context)
-                items = fetched
+                let fetched = try await api.fetchDocuments(source: current, page: 1, rows: requestedRows, context: context, keywords: keyword)
+                items = filterActive ? fetched.filter { self.dateFilter.matches($0.recvDate) } : fetched
                 lastLoadFailed = false
-                hasMore = fetched.count >= 20
+                hasMore = !filterActive && fetched.count >= 20
             } catch {
                 lastLoadFailed = true
                 emptyLabel.text = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             }
             tableView.reloadData()
             updateEmptyState()
+            updateFilterBar()
         }
     }
 
@@ -160,7 +264,7 @@ final class DocListViewController: UIViewController {
                 spinner.stopAnimating()
             }
             do {
-                let fetched = try await api.fetchDocuments(source: current, page: nextPage, rows: 20, context: context)
+                let fetched = try await api.fetchDocuments(source: current, page: nextPage, rows: 20, context: context, keywords: self.keywords)
                 if fetched.isEmpty {
                     hasMore = false
                 } else {
@@ -308,5 +412,20 @@ final class DocCell: UITableViewCell {
             badgeView.isHidden = true
         }
         attachIcon.isHidden = item.attachCount == 0
+    }
+}
+
+
+extension DocListViewController: UISearchResultsUpdating {
+    func updateSearchResults(for searchController: UISearchController) {
+        let text = (searchController.searchBar.text ?? "").trimmingCharacters(in: .whitespaces)
+        guard text != keywords else { return }
+        keywords = text
+        searchWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.refresh()
+        }
+        searchWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
     }
 }

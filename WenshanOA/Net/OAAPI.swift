@@ -142,8 +142,8 @@ final class OAAPI {
 
     // MARK: 列表
 
-    func fetchDocuments(source: OAListSource, page: Int = 1, rows: Int = 20, context: OAContext) async throws -> [OADocItem] {
-        let request = source.request(page: page, rows: rows, context: context)
+    func fetchDocuments(source: OAListSource, page: Int = 1, rows: Int = 20, context: OAContext, keywords: String = "") async throws -> [OADocItem] {
+        let request = source.request(page: page, rows: rows, context: context, keywords: keywords)
         let json = try await post(path: request.path, form: request.form)
         return parseDocumentList(json)
     }
@@ -438,34 +438,35 @@ enum OAListSource: Hashable {
         }
     }
 
-    func request(page: Int, rows: Int, context: OAContext) -> (path: String, form: String) {
+    func request(page: Int, rows: Int, context: OAContext, keywords: String = "") -> (path: String, form: String) {
         let paging = "totalCount=-1&page=\(page)&rows=\(rows)&foreignCondition={}"
+        let keyword = OAListSource.percentEncode(keywords)
         switch self {
         case .waitRecv(let fenlei):
-            return ("/doc/recvDoc/queryWaitRecv", "fenlei=\(fenlei)&page=\(page - 1)&rows=\(rows)&type=isDb")
+            return ("/doc/recvDoc/queryWaitRecv", "fenlei=\(fenlei)&keywords=\(keyword)&page=\(page - 1)&rows=\(rows)&type=isDb")
         case .readedRecv(let fenlei):
-            return ("/doc/recvDoc/queryReadedRecv", "fenlei=\(fenlei)&page=\(page - 1)&rows=\(rows)&type=isDb")
+            return ("/doc/recvDoc/queryReadedRecv", "fenlei=\(fenlei)&keywords=\(keyword)&page=\(page - 1)&rows=\(rows)&type=isDb")
         case .innerWait:
-            return ("/doc/recvDoc/queryInnerWaitRecv", "fenlei=&page=\(page - 1)&rows=\(rows)&type=isDb")
+            return ("/doc/recvDoc/queryInnerWaitRecv", "fenlei=&keywords=\(keyword)&page=\(page - 1)&rows=\(rows)&type=isDb")
         case .innerReaded:
-            return ("/doc/recvDoc/queryInnerReadedRecv", "fenlei=&page=\(page - 1)&rows=\(rows)&type=isDb")
+            return ("/doc/recvDoc/queryInnerReadedRecv", "fenlei=&keywords=\(keyword)&page=\(page - 1)&rows=\(rows)&type=isDb")
         case .unitSend:
-            return ("/doc/recvDoc/queryUnitSend", "where={}&keywords=&\(paging)")
+            return ("/doc/recvDoc/queryUnitSend", "where={}&keywords=\(keyword)&\(paging)")
         case .registeredRecv:
             let whereJSON = "{\"orgCode\":\"\(context.ognID)\",\"state\":\"yes\"}"
-            return ("/doc/recvDoc/queryRegisteredRecv", "isGd=yes&keywords=&where=" + OAListSource.percentEncode(whereJSON) + "&" + paging)
+            return ("/doc/recvDoc/queryRegisteredRecv", "isGd=yes&keywords=\(keyword)&where=" + OAListSource.percentEncode(whereJSON) + "&" + paging)
         case .deletedRecv:
             let year = Calendar.current.component(.year, from: Date())
-            return ("/doc/recvDoc/queryDelDoc", "where=%7B%7D&keywords=&start=\(year)-01-01&end=\(year)-12-31&" + paging)
+            return ("/doc/recvDoc/queryDelDoc", "where=%7B%7D&keywords=\(keyword)&start=\(year)-01-01&end=\(year)-12-31&" + paging)
         case .historyRegistered(let year):
             let whereJSON = "{\"orgCode\":\"\(context.ognID)\",\"state\":\"yes\",\"yearStr\":\"\(year)\"}"
             return ("/doc/recvDoc/history/queryRegisteredRecv", "year=\(year)&isGd=yes&keywords=&where=" + OAListSource.percentEncode(whereJSON) + "&" + paging)
         case .remindDoc:
-            return ("/doc/recvDoc/queryRemindDoc", "page=\(page - 1)&rows=\(rows)")
+            return ("/doc/recvDoc/queryRemindDoc", "keywords=\(keyword)&page=\(page - 1)&rows=\(rows)")
         case .leaderRemind:
-            return ("/doc/recvDoc/leanderDoYes", "where=%7B%7D&keywords=&startTime=&endTime=&" + paging)
+            return ("/doc/recvDoc/leanderDoYes", "where=%7B%7D&keywords=\(keyword)&startTime=&endTime=&" + paging)
         case .waitAuditDoc:
-            return ("/doc/sendDoc/queryWaitAuditDoc", "page=\(page - 1)&rows=\(rows)")
+            return ("/doc/sendDoc/queryWaitAuditDoc", "keywords=\(keyword)&page=\(page - 1)&rows=\(rows)")
         }
     }
 
