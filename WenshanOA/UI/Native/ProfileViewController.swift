@@ -70,6 +70,10 @@ final class ProfileViewController: UIViewController {
                     Row(title: "当前用户", detail: profileName(), symbol: "person.crop.circle", action: {}),
                     Row(title: "OA 服务器", detail: settings.server.authority, symbol: "server.rack", action: {}),
                     Row(title: "机构码", detail: settings.server.unitCode, symbol: "building.2", action: {}),
+                    Row(title: "账号管理", detail: "切换 / 添加账号", symbol: "person.2.badge.gearshape", action: { [weak self] in
+                        let nav = UINavigationController(rootViewController: AccountListViewController())
+                        self?.present(nav, animated: true)
+                    }),
                 ]
             ),
             (
@@ -81,6 +85,17 @@ final class ProfileViewController: UIViewController {
                         symbol: "network",
                         action: { [weak self] in self?.openSettings() }
                     ),
+                ]
+            ),
+            (
+                "资料",
+                [
+                    Row(title: "最近浏览", detail: nil, symbol: "clock.arrow.circlepath", action: { [weak self] in
+                        self?.navigationController?.pushViewController(ShelfViewController(mode: .recent), animated: true)
+                    }),
+                    Row(title: "我的星标", detail: nil, symbol: "star", action: { [weak self] in
+                        self?.navigationController?.pushViewController(ShelfViewController(mode: .stars), animated: true)
+                    }),
                 ]
             ),
             (

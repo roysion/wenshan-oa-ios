@@ -1,0 +1,132 @@
+import Foundation
+
+struct OAAccount: Codable, Identifiable, Equatable {
+    let id: String
+    var username: String
+    var displayName: String
+    var orgName: String
+    var host: String
+    var port: Int
+    var addedAt: Date
+}
+
+/// 多账号：本地保存账号清单 + 每个账号的 Cookie 归档，切换时恢复登录态
+final class AccountStore {
+    static let shared = AccountStore()
+
+    private let accountsKey = "oa.accounts"
+    private let currentKey = "oa.accounts.current"
+
+    private(set) var accounts: [OAAccount] = []
+    private(set) var currentID: String?
+
+    private init() {
+        if let data = UserDefaults.standard.data(forKey: accountsKey),
+           let list = try? JSONDecoder().decode([OAAccount].self, from: data) {
+            accounts = list
+        }
+        currentID = UserDefaults.standard.string(forKey: currentKey)
+    }
+
+    /// 登录成功后登记账号
+    @discardableResult
+    func upsert(username: String, displayName: String, orgName: String, host: String, port: Int) -> OAAccount {
+        if let index = accounts.firstIndex(where: { $0.username == username && $0.host == host && $0.port == port }) {
+            accounts[index].displayName = displayName
+            accounts[index].orgName = orgName
+            currentID = accounts[index].id
+            persist()
+            archiveCookies(for: accounts[index].id)
+            return accounts[index]
+        }
+        let account = OAAccount(
+            id: UUID().uuidString,
+            username: username,
+            displayName: displayName,
+            orgName: orgName,
+            host: host,
+            port: port,
+            addedAt: Date()
+        )
+        accounts.append(account)
+        currentID = account.id
+        persist()
+        archiveCookies(for: account.id)
+        return account
+    }
+
+    func archiveCurrentCookiesIfPossible() {
+        if let currentID {
+            archiveCookies(for: currentID)
+        }
+    }
+
+    func updateCurrentProfile(displayName: String, orgName: String) {
+        guard let currentID, let index = accounts.firstIndex(where: { $0.id == currentID }) else { return }
+        accounts[index].displayName = displayName
+        if !orgName.isEmpty { accounts[index].orgName = orgName }
+        persist()
+    }
+
+    /// 把当前会话 Cookie 存到指定账号
+    func archiveCookies(for accountID: String) {
+        let cookies = HTTPCookieStorage.shared.cookies ?? []
+        let properties = cookies.map { cookie -> [String: Any] in
+            cookie.properties?
+                .reduce(into: [String: Any]()) { result, pair in
+                    result[pair.key.rawValue] = pair.value
+                } ?? [:]
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: properties) else { return }
+        let text = data.base64EncodedString()
+        KeychainStore.setString(text, rawKey: "oa.cookies." + accountID)
+    }
+
+    /// 切换到指定账号：恢复其 Cookie；返回 false 表示没有可用会话（需要重新登录）
+    func switchTo(accountID: String) -> Bool {
+        guard let account = accounts.first(where: { $0.id == accountID }) else { return false }
+        if let currentID, currentID != accountID {
+            archiveCookies(for: currentID)
+        }
+        currentID = accountID
+        persist()
+
+        AppSettings.shared.server.host = account.host
+        AppSettings.shared.server.port = account.port
+
+        guard let text = KeychainStore.string(rawKey: "oa.cookies." + accountID),
+              let data = Data(base64Encoded: text),
+              let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return false
+        }
+        HTTPCookieStorage.shared.removeCookies(since: .distantPast)
+        for properties in list {
+            var dict: [HTTPCookiePropertyKey: Any] = [:]
+            for (key, value) in properties {
+                dict[HTTPCookiePropertyKey(key)] = value
+            }
+            if let cookie = HTTPCookie(properties: dict) {
+                HTTPCookieStorage.shared.setCookie(cookie)
+            }
+        }
+        return !(HTTPCookieStorage.shared.cookies?.isEmpty ?? true)
+    }
+
+    func remove(_ accountID: String) {
+        accounts.removeAll { $0.id == accountID }
+        KeychainStore.setString("", rawKey: "oa.cookies." + accountID)
+        if currentID == accountID { currentID = accounts.first?.id }
+        persist()
+    }
+
+    func account(for id: String) -> OAAccount? {
+        accounts.first { $0.id == id }
+    }
+
+    private func persist() {
+        if let data = try? JSONEncoder().encode(accounts) {
+            UserDefaults.standard.set(data, forKey: accountsKey)
+        }
+        UserDefaults.standard.set(currentID, forKey: currentKey)
+    }
+}

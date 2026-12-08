@@ -494,6 +494,19 @@ final class LoginViewController: UIViewController {
                 // 建立原生接口需要的会话 Cookie
                 await (try? client.establishSession(bsessionID: sessionID))
                 settings.hasSession = true
+                if let base = ProxyManager.shared.baseURL {
+                    let probe = OAAPI(baseURL: base)
+                    if let context = try? await probe.fetchContext() {
+                        OASession.shared.update(context: context)
+                        AccountStore.shared.upsert(
+                            username: username,
+                            displayName: context.userName,
+                            orgName: context.orgName,
+                            host: settings.server.host,
+                            port: settings.server.port
+                        )
+                    }
+                }
                 RootCoordinator.shared.showWorkspace(baseURL: base, sessionID: sessionID)
             } catch {
                 let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription

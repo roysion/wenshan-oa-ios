@@ -35,7 +35,32 @@ final class DocDetailViewController: UIViewController {
         view.backgroundColor = Theme.background
         navigationItem.largeTitleDisplayMode = .never
         buildUI()
+        buildStarButton()
+        LibraryStore.shared.record(item)
         load()
+    }
+
+    private func buildStarButton() {
+        updateStarButton()
+        navigationItem.rightBarButtonItem = UIBarButtonItem(
+            image: UIImage(systemName: LibraryStore.shared.isStarred(item.id) ? "star.fill" : "star"),
+            style: .plain,
+            target: self,
+            action: #selector(didTapStar)
+        )
+    }
+
+    private func updateStarButton() {
+        let starred = LibraryStore.shared.isStarred(item.id)
+        navigationItem.rightBarButtonItem?.image = UIImage(systemName: starred ? "star.fill" : "star")
+        navigationItem.rightBarButtonItem?.tintColor = starred ? UIColor.systemOrange : Theme.text
+    }
+
+    @objc private func didTapStar() {
+        let starred = LibraryStore.shared.toggleStar(item)
+        updateStarButton()
+        Haptics.select()
+        if starred { Haptics.success() }
     }
 
     // MARK: - 界面

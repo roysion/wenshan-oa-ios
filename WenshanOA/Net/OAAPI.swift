@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - 模型
 
-struct OADocItem: Identifiable, Hashable {
+struct OADocItem: Identifiable, Hashable, Codable {
     let id: String
     let mainId: String
     let title: String
@@ -352,28 +352,80 @@ final class OAAPI {
         return components?.url
     }
 
+    // MARK: 通讯录
+
+    func fetchOrgRoot() async throws -> [OAOrgNode] {
+        let data = try await postRaw(path: "/bsys/org/tree/root", form: "")
+        return decodeNodes(data)
+    }
+
+    func fetchOrgChildren(orgID: String) async throws -> [OAOrgNode] {
+        let form = "id=\(orgID)&orgKind=" + OAListSource.percentEncode("org;ogn;dpt;pos;psm")
+        let data = try await postRaw(path: "/bsys/org/tree/parent", form: form)
+        return decodeNodes(data)
+    }
+
+    private func decodeNodes(_ data: Data) -> [OAOrgNode] {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rows = json["data"] as? [[String: Any]] else { return [] }
+        let filtered = rows.filter { ($0["name"] as? String)?.isEmpty == false }
+        guard let encoded = try? JSONSerialization.data(withJSONObject: filtered) else { return [] }
+        return (try? JSONDecoder().decode([OAOrgNode].self, from: encoded)) ?? []
+    }
+
+    func fetchPerson(personID: String) async throws -> OAPerson {
+        let data = try await postRaw(path: "/bsys/org/psn/queryPsnById", form: "psnID=\(personID)")
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let dict = json["data"] as? [String: Any] else {
+            throw OAAPIError.decode("人员信息为空")
+        }
+        return OAPerson(
+            id: (dict["id"] as? String) ?? "",
+            name: (dict["personName"] as? String) ?? "",
+            code: (dict["personCode"] as? String) ?? "",
+            phone: (dict["mobilePhoneNum"] as? String) ?? "",
+            email: (dict["mail"] as? String) ?? "",
+            sex: (dict["sex"] as? String) ?? "",
+            mobile2: (dict["officePhoneNum"] as? String) ?? ""
+        )
+    }
+
     // MARK: 请求
 
-    private func post(path: String, form: String) async throws -> [String: Any] {
-        var request = URLRequest(url: baseURL.appendingPathComponent(path))
-        request.httpMethod = "POST"
-        request.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
-        request.setValue(baseURL.absoluteString + "/bsys/portal/indexAction", forHTTPHeaderField: "Referer")
-        request.httpBody = Data(form.utf8)
+    /// 弱网重试：网络错误 / 5xx 最多重试 2 次（0.6s、1.5s 退避）
+    private func postRaw(path: String, form: String) async throws -> Data {
+        var lastError: Error = OAAPIError.network("请求失败")
+        for attempt in 0..<3 {
+            var request = URLRequest(url: baseURL.appendingPathComponent(path))
+            request.httpMethod = "POST"
+            request.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
+            request.setValue(baseURL.absoluteString + "/bsys/portal/indexAction", forHTTPHeaderField: "Referer")
+            request.httpBody = Data(form.utf8)
+            do {
+                let (data, response) = try await session.data(for: request)
+                guard let http = response as? HTTPURLResponse else {
+                    throw OAAPIError.network("非 HTTP 响应")
+                }
+                if http.statusCode >= 500 {
+                    throw OAAPIError.network("服务器繁忙（HTTP \(http.statusCode)）")
+                }
+                if http.statusCode >= 400 {
+                    throw OAAPIError.server("服务器返回 HTTP \(http.statusCode)")
+                }
+                return data
+            } catch {
+                lastError = (error as? OAAPIError) ?? OAAPIError.network("网络不可达：\(error.localizedDescription)")
+                if attempt < 2 {
+                    let delay: UInt64 = attempt == 0 ? 600_000_000 : 1_500_000_000
+                    try? await Task.sleep(nanoseconds: delay)
+                }
+            }
+        }
+        throw lastError
+    }
 
-        let data: Data
-        let response: URLResponse
-        do {
-            (data, response) = try await session.data(for: request)
-        } catch {
-            throw OAAPIError.network("网络不可达：\(error.localizedDescription)")
-        }
-        guard let http = response as? HTTPURLResponse else {
-            throw OAAPIError.network("非 HTTP 响应")
-        }
-        if http.statusCode >= 400 {
-            throw OAAPIError.server("服务器返回 HTTP \(http.statusCode)")
-        }
+    private func post(path: String, form: String) async throws -> [String: Any] {
+        let data = try await postRaw(path: path, form: form)
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             let preview = String(data: data.prefix(80), encoding: .utf8) ?? ""
             throw OAAPIError.decode(preview.isEmpty ? "无法解析" : preview)
@@ -475,4 +527,41 @@ enum OAListSource: Hashable {
         allowed.insert(charactersIn: "-._~")
         return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
     }
+}
+
+
+// MARK: - 通讯录
+
+struct OAOrgNode: Identifiable, Decodable {
+    let id: String
+    let name: String
+    let kind: String
+    let personId: String?
+    let isParent: Bool
+
+    var isPerson: Bool { kind == "psm" || (personId != nil && !(personId ?? "").isEmpty) }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, kind, personId, isParent
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? container.decode(String.self, forKey: .id)) ?? UUID().uuidString
+        name = (try? container.decode(String.self, forKey: .name)) ?? ""
+        kind = (try? container.decode(String.self, forKey: .kind)) ?? ""
+        personId = try? container.decode(String.self, forKey: .personId)
+        let parent = (try? container.decode(String.self, forKey: .isParent)) ?? ""
+        isParent = parent == "true" || (try? container.decode(Bool.self, forKey: .isParent)) == true
+    }
+}
+
+struct OAPerson {
+    let id: String
+    let name: String
+    let code: String
+    let phone: String
+    let email: String
+    let sex: String
+    let mobile2: String
 }

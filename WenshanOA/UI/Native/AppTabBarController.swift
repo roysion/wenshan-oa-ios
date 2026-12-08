@@ -34,6 +34,13 @@ final class AppTabBarController: UITabBarController {
             selectedImage: UIImage(systemName: "tray.full.fill")
         )
 
+        let contacts = ContactsViewController()
+        contacts.tabBarItem = UITabBarItem(
+            title: "通讯录",
+            image: UIImage(systemName: "person.2"),
+            selectedImage: UIImage(systemName: "person.2.fill")
+        )
+
         let profile = ProfileViewController(api: api)
         profile.tabBarItem = UITabBarItem(
             title: "我的",
@@ -44,6 +51,7 @@ final class AppTabBarController: UITabBarController {
         viewControllers = [
             UINavigationController(rootViewController: home),
             UINavigationController(rootViewController: receive),
+            UINavigationController(rootViewController: contacts),
             UINavigationController(rootViewController: profile),
         ]
         tabBar.tintColor = Theme.brand
@@ -52,5 +60,18 @@ final class AppTabBarController: UITabBarController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         OASession.shared.loadContextIfNeeded()
+        startAlertsIfReady()
+        NotificationCenter.default.addObserver(
+            forName: .oaContextLoaded,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.startAlertsIfReady()
+        }
+    }
+
+    private func startAlertsIfReady() {
+        guard OASession.shared.contextLoaded, let api = OASession.shared.api else { return }
+        OAAlertCenter.shared.start(api: api, context: OASession.shared.context)
     }
 }
