@@ -130,7 +130,7 @@ final class MainWebViewController: UIViewController {
             webView.topAnchor.constraint(equalTo: tabStrip.bottomAnchor),
             webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            webView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
         ])
 
         progressObservation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] webView, _ in
@@ -170,7 +170,7 @@ final class MainWebViewController: UIViewController {
             errorContainer.topAnchor.constraint(equalTo: tabStrip.bottomAnchor),
             errorContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             errorContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            errorContainer.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            errorContainer.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
 
             stack.centerYAnchor.constraint(equalTo: errorContainer.centerYAnchor),
             stack.leadingAnchor.constraint(equalTo: errorContainer.leadingAnchor, constant: 32),
