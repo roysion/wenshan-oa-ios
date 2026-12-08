@@ -1,7 +1,7 @@
 import UIKit
 import QuickLook
 
-/// 公文详情：原生渲染基本信息、意见、附件
+/// 公文详情：正式文件（正文）+ 附件 + 基本信息 + 意见
 final class DocDetailViewController: UIViewController {
     private let api: OAAPI
     private let item: OADocItem
@@ -11,9 +11,13 @@ final class DocDetailViewController: UIViewController {
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let errorLabel = UILabel()
     private let retryButton = SecondaryButton()
+    private let downloadOverlay = UIView()
+    private let downloadLabel = UILabel()
 
     private var detail: OADocDetail?
     private var attachments: [OAAttachment] = []
+    private var mainDocument: OAAttachment?
+    private var previewer: FilePreviewer?
 
     init(api: OAAPI, item: OADocItem) {
         self.api = api
@@ -33,6 +37,8 @@ final class DocDetailViewController: UIViewController {
         buildUI()
         load()
     }
+
+    // MARK: - 界面
 
     private func buildUI() {
         scrollView.alwaysBounceVertical = true
@@ -56,22 +62,35 @@ final class DocDetailViewController: UIViewController {
             stack.trailingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.trailingAnchor, constant: -16),
         ])
 
-        let titleLabel = UILabel()
-        titleLabel.text = item.title
-        titleLabel.font = .systemFont(ofSize: 19, weight: .semibold)
-        titleLabel.textColor = Theme.text
-        titleLabel.numberOfLines = 0
-        stack.addArrangedSubview(titleLabel)
+        // 标题：可点击查看正式文件
+        let titleButton = UIButton(type: .system)
+        var configuration = UIButton.Configuration.plain()
+        configuration.title = item.title
+        configuration.baseForegroundColor = Theme.text
+        configuration.contentInsets = .zero
+        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = UIFont.systemFont(ofSize: 19, weight: .semibold)
+            return outgoing
+        }
+        titleButton.configuration = configuration
+        titleButton.contentHorizontalAlignment = .leading
+        titleButton.titleLabel?.numberOfLines = 0
+        titleButton.titleLabel?.lineBreakMode = .byWordWrapping
+        titleButton.addTarget(self, action: #selector(didTapTitle), for: .touchUpInside)
+        stack.addArrangedSubview(titleButton)
+
+        let hint = UILabel()
+        hint.text = "点击标题可查看正式文件"
+        hint.font = .systemFont(ofSize: 11)
+        hint.textColor = Theme.textTertiary
+        stack.addArrangedSubview(hint)
 
         // 标签
         let tags = UIStackView()
         tags.axis = .horizontal
         tags.spacing = 6
-        if item.isExternal {
-            tags.addArrangedSubview(makeTag("外部来文", color: Theme.brand))
-        } else {
-            tags.addArrangedSubview(makeTag("内部来文", color: Theme.success))
-        }
+        tags.addArrangedSubview(makeTag(item.isExternal ? "外部来文" : "内部来文", color: item.isExternal ? Theme.brand : Theme.success))
         if item.attachCount > 0 {
             tags.addArrangedSubview(makeTag("附件 \(item.attachCount)", color: Theme.textSecondary))
         }
@@ -92,6 +111,44 @@ final class DocDetailViewController: UIViewController {
         retryButton.addTarget(self, action: #selector(load), for: .touchUpInside)
         retryButton.isHidden = true
         stack.addArrangedSubview(retryButton)
+
+        buildDownloadOverlay()
+    }
+
+    private func buildDownloadOverlay() {
+        downloadOverlay.backgroundColor = UIColor.black.withAlphaComponent(0.35)
+        downloadOverlay.isHidden = true
+        downloadOverlay.translatesAutoresizingMaskIntoConstraints = false
+
+        let card = UIView()
+        card.backgroundColor = Theme.card
+        card.layer.cornerRadius = 14
+        card.layer.cornerCurve = .continuous
+        card.translatesAutoresizingMaskIntoConstraints = false
+
+        let indicator = UIActivityIndicatorView(style: .medium)
+        indicator.startAnimating()
+        indicator.color = Theme.brand
+
+        downloadLabel.text = "正在下载…"
+        downloadLabel.font = Theme.caption(13)
+        downloadLabel.textColor = Theme.textSecondary
+
+        let row = UIStackView(arrangedSubviews: [indicator, downloadLabel])
+        row.axis = .horizontal
+        row.spacing = 10
+        row.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(row)
+        row.pinToEdges(of: card, insets: UIEdgeInsets(top: 16, left: 18, bottom: 16, right: 18))
+
+        downloadOverlay.addSubview(card)
+        view.addSubview(downloadOverlay)
+        downloadOverlay.pinToEdges(of: view)
+
+        NSLayoutConstraint.activate([
+            card.centerXAnchor.constraint(equalTo: downloadOverlay.centerXAnchor),
+            card.centerYAnchor.constraint(equalTo: downloadOverlay.centerYAnchor),
+        ])
     }
 
     private func makeTag(_ text: String, color: UIColor) -> UILabel {
@@ -109,9 +166,11 @@ final class DocDetailViewController: UIViewController {
         return label
     }
 
+    // MARK: - 数据
+
     @objc private func load() {
-        spinner.startAnimating()
         spinner.isHidden = false
+        spinner.startAnimating()
         errorLabel.isHidden = true
         retryButton.isHidden = true
 
@@ -121,6 +180,7 @@ final class DocDetailViewController: UIViewController {
             var detailResult: OADocDetail?
             var opinionResult: [OAOpinion] = []
             var attachResult: [OAAttachment] = []
+            var mainResult: OAAttachment?
             var errorMessage: String?
 
             do {
@@ -130,28 +190,33 @@ final class DocDetailViewController: UIViewController {
             }
             opinionResult = (try? await api.fetchOpinions(mainID: rowID)) ?? []
             attachResult = (try? await api.fetchAttachments(rowID: rowID)) ?? []
+            mainResult = try? await api.fetchMainDocument(rowID: rowID)
 
             await MainActor.run {
                 self.spinner.stopAnimating()
                 self.spinner.isHidden = true
-                if let errorMessage {
+                if let errorMessage, detailResult == nil {
                     self.errorLabel.text = errorMessage
                     self.errorLabel.isHidden = false
                     self.retryButton.isHidden = false
                 }
                 self.detail = detailResult
                 self.attachments = attachResult
+                self.mainDocument = mainResult
                 self.render(opinions: opinionResult)
             }
         }
     }
 
     private func render(opinions: [OAOpinion]) {
-        // 先清掉加载态控件之后追加的内容（从第 3 个开始）
-        while stack.arrangedSubviews.count > 5 {
+        while stack.arrangedSubviews.count > 6 {
             guard let last = stack.arrangedSubviews.last else { break }
             stack.removeArrangedSubview(last)
             last.removeFromSuperview()
+        }
+
+        if let main = mainDocument {
+            stack.addArrangedSubview(makeDocumentCard(main))
         }
 
         if let detail {
@@ -161,15 +226,13 @@ final class DocDetailViewController: UIViewController {
         if !attachments.isEmpty {
             stack.addArrangedSubview(makeSectionTitle("附件（\(attachments.count)）"))
             stack.addArrangedSubview(makeAttachmentCard())
+        } else if mainDocument == nil {
+            stack.addArrangedSubview(makeSectionTitle("未找到正文或附件文件"))
         }
 
         if !opinions.isEmpty {
             stack.addArrangedSubview(makeSectionTitle("意见记录"))
             stack.addArrangedSubview(makeOpinionCard(opinions))
-        }
-
-        if attachments.isEmpty && opinions.isEmpty && detail == nil && errorLabel.isHidden {
-            stack.addArrangedSubview(makeSectionTitle("暂无更多信息"))
         }
     }
 
@@ -179,6 +242,51 @@ final class DocDetailViewController: UIViewController {
         label.font = .systemFont(ofSize: 13, weight: .semibold)
         label.textColor = Theme.textSecondary
         return label
+    }
+
+    /// 正式文件卡片
+    private func makeDocumentCard(_ document: OAAttachment) -> UIView {
+        let card = ShadowView()
+        card.isUserInteractionEnabled = true
+
+        let icon = UIImageView(image: UIImage(systemName: "doc.richtext"))
+        icon.tintColor = Theme.brand
+        icon.contentMode = .scaleAspectFit
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.widthAnchor.constraint(equalToConstant: 26).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 26).isActive = true
+
+        let name = UILabel()
+        name.text = document.name
+        name.font = .systemFont(ofSize: 14, weight: .medium)
+        name.textColor = Theme.text
+        name.numberOfLines = 2
+
+        let sub = UILabel()
+        sub.text = ["正式文件", document.sizeText].filter { !$0.isEmpty }.joined(separator: " · ")
+        sub.font = .systemFont(ofSize: 11)
+        sub.textColor = Theme.textTertiary
+
+        let textStack = UIStackView(arrangedSubviews: [name, sub])
+        textStack.axis = .vertical
+        textStack.spacing = 3
+
+        let chevron = UIImageView(image: UIImage(systemName: "chevron.right"))
+        chevron.tintColor = Theme.textTertiary
+        chevron.translatesAutoresizingMaskIntoConstraints = false
+        chevron.widthAnchor.constraint(equalToConstant: 12).isActive = true
+
+        let row = UIStackView(arrangedSubviews: [icon, textStack, chevron])
+        row.axis = .horizontal
+        row.spacing = 10
+        row.alignment = .center
+        row.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(row)
+        row.pinToEdges(of: card, insets: UIEdgeInsets(top: 14, left: 14, bottom: 14, right: 14))
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(didTapMainDocument))
+        card.addGestureRecognizer(tap)
+        return card
     }
 
     private func makeInfoCard(_ detail: OADocDetail) -> UIView {
@@ -201,7 +309,6 @@ final class DocDetailViewController: UIViewController {
         if let secret = detail.secret, !secret.isEmpty { pairs.append(("密级", secret)) }
         if let date = detail.recvDate { pairs.append(("来文日期", formatter.string(from: date))) }
         if let date = detail.sendDate { pairs.append(("发送时间", formatter.string(from: date))) }
-        if !detail.title.isEmpty { pairs.append(("文件标题", detail.title)) }
 
         for (index, pair) in pairs.enumerated() {
             let keyLabel = UILabel()
@@ -239,25 +346,38 @@ final class DocDetailViewController: UIViewController {
         card.addSubview(rows)
         rows.pinToEdges(of: card, insets: UIEdgeInsets(top: 6, left: 14, bottom: 6, right: 14))
 
-        for attachment in attachments {
+        for (index, attachment) in attachments.enumerated() {
             let button = UIButton(type: .system)
             var configuration = UIButton.Configuration.plain()
             configuration.title = attachment.name
-            configuration.image = UIImage(systemName: "doc")
+            configuration.subtitle = attachment.sizeText
+            configuration.image = UIImage(systemName: "paperclip")
             configuration.imagePadding = 8
             configuration.baseForegroundColor = Theme.text
+            configuration.titleAlignment = .leading
             configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
                 var outgoing = incoming
                 outgoing.font = UIFont.systemFont(ofSize: 14)
                 return outgoing
             }
+            configuration.subtitleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                var outgoing = incoming
+                outgoing.font = UIFont.systemFont(ofSize: 11)
+                outgoing.foregroundColor = Theme.textTertiary
+                return outgoing
+            }
             button.configuration = configuration
             button.contentHorizontalAlignment = .leading
-            button.heightAnchor.constraint(equalToConstant: 44).isActive = true
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 46).isActive = true
+            button.accessibilityIdentifier = attachment.id
             button.addAction(UIAction { [weak self] _ in
-                self?.downloadAttachment(attachment)
+                self?.open(attachment: attachment)
             }, for: .touchUpInside)
             rows.addArrangedSubview(button)
+
+            if index < attachments.count - 1 {
+                rows.addArrangedSubview(HairlineView())
+            }
         }
         return card
     }
@@ -297,35 +417,79 @@ final class DocDetailViewController: UIViewController {
         return card
     }
 
-    private func downloadAttachment(_ attachment: OAAttachment) {
-        Haptics.tap()
-        guard let fileID = attachment.fileId ?? Optional(attachment.id), let url = api.downloadURL(fileID: fileID) else {
-            showAlert(title: "无法下载", message: "附件地址解析失败")
+    // MARK: - 操作
+
+    @objc private func didTapTitle() {
+        didTapMainDocument()
+    }
+
+    @objc private func didTapMainDocument() {
+        guard let main = mainDocument else {
+            showAlert(title: "没有找到正式文件", message: "这份公文可能没有可下载的正文文件，或者你还没有查看权限。")
             return
         }
-        var request = URLRequest(url: url)
-        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
-        spinner.startAnimating()
-        spinner.isHidden = false
+        open(attachment: main)
+    }
+
+    private func open(attachment: OAAttachment) {
+        Haptics.tap()
+        showDownloadOverlay("正在下载 \(attachment.name)…")
         Task {
-            defer {
-                spinner.stopAnimating()
-                spinner.isHidden = true
-            }
             do {
-                let (data, _) = try await URLSession.shared.data(for: request)
-                let destination = FileManager.default.temporaryDirectory
-                    .appendingPathComponent(attachment.name.isEmpty ? "attachment" : attachment.name)
-                try data.write(to: destination)
-                let activity = UIActivityViewController(activityItems: [destination], applicationActivities: nil)
-                if let popover = activity.popoverPresentationController {
-                    popover.sourceView = view
-                    popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+                let url = try await api.downloadFile(attachment: attachment)
+                await MainActor.run {
+                    self.hideDownloadOverlay()
+                    self.preview(url: url)
                 }
-                present(activity, animated: true)
             } catch {
-                showAlert(title: "下载失败", message: error.localizedDescription)
+                await MainActor.run {
+                    self.hideDownloadOverlay()
+                    self.showAlert(
+                        title: "下载失败",
+                        message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                    )
+                }
             }
         }
+    }
+
+    private func preview(url: URL) {
+        let previewer = FilePreviewer(url: url)
+        self.previewer = previewer
+        let controller = QLPreviewController()
+        controller.dataSource = previewer
+        controller.modalPresentationStyle = .fullScreen
+        present(controller, animated: true)
+    }
+
+    private func showDownloadOverlay(_ text: String) {
+        downloadLabel.text = text
+        downloadOverlay.isHidden = false
+        downloadOverlay.alpha = 0
+        UIView.animate(withDuration: 0.15) {
+            self.downloadOverlay.alpha = 1
+        }
+    }
+
+    private func hideDownloadOverlay() {
+        UIView.animate(withDuration: 0.15) {
+            self.downloadOverlay.alpha = 0
+        } completion: { _ in
+            self.downloadOverlay.isHidden = true
+        }
+    }
+}
+
+/// QuickLook 数据源（持有文件 URL）
+final class FilePreviewer: NSObject, QLPreviewControllerDataSource {
+    private let url: URL
+    init(url: URL) {
+        self.url = url
+    }
+
+    func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+
+    func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
+        url as NSURL
     }
 }

@@ -29,6 +29,16 @@ struct OAAttachment: Identifiable {
     let id: String
     let name: String
     let fileId: String?
+    let size: Int
+    let isMainDocument: Bool
+
+    var sizeText: String {
+        guard size > 0 else { return "" }
+        if size >= 1024 * 1024 {
+            return String(format: "%.1f MB", Double(size) / 1024 / 1024)
+        }
+        return String(format: "%.0f KB", Double(size) / 1024)
+    }
 }
 
 struct OADocDetail {
@@ -243,14 +253,64 @@ final class OAAPI {
     }
 
     func fetchAttachments(rowID: String) async throws -> [OAAttachment] {
-        let json = try await post(path: "/doc/attach/getAttach", form: "rowid=\(rowID)&type=1")
+        try await fetchAttachList(rowID: rowID, type: "1", isMain: false)
+    }
+
+    /// 正式文件（正文）：getAttach 的 type=0
+    func fetchMainDocument(rowID: String) async throws -> OAAttachment? {
+        try await fetchAttachList(rowID: rowID, type: "0", isMain: true).first
+    }
+
+    private func fetchAttachList(rowID: String, type: String, isMain: Bool) async throws -> [OAAttachment] {
+        let json = try await post(path: "/doc/attach/getAttach", form: "rowid=\(rowID)&type=\(type)")
         guard let rows = json["data"] as? [[String: Any]] else { return [] }
         return rows.compactMap { row in
-            let name = (row["fileName"] as? String) ?? (row["name"] as? String) ?? (row["attachName"] as? String)
-            let identifier = (row["id"] as? String) ?? (row["fileId"] as? String)
-            guard let name, let identifier else { return nil }
-            return OAAttachment(id: identifier, name: name, fileId: (row["fileId"] as? String))
+            let name = (row["sourceFile"] as? String)
+                ?? (row["fileName"] as? String)
+                ?? (row["name"] as? String)
+            guard let name, !name.isEmpty else { return nil }
+            let identifier = (row["id"] as? String) ?? (row["fileId"] as? String) ?? UUID().uuidString
+            let fileID = row["fileId"] as? String
+            let size = Int((row["fileSize"] as? String) ?? "") ?? (row["fileSize"] as? Int) ?? 0
+            return OAAttachment(id: identifier, name: name, fileId: fileID, size: size, isMainDocument: isMain)
         }
+    }
+
+    /// 下载文件到本地临时目录，返回可预览的文件 URL
+    func downloadFile(attachment: OAAttachment) async throws -> URL {
+        guard let fileID = attachment.fileId, let url = downloadURL(fileID: fileID) else {
+            throw OAAPIError.server("该文件缺少下载标识")
+        }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 60
+        let (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
+            throw OAAPIError.server("下载失败（HTTP \(http.statusCode)）")
+        }
+        guard !data.isEmpty else {
+            throw OAAPIError.server("下载内容为空")
+        }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("oa-downloads", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let safeName = attachment.name.replacingOccurrences(of: "/", with: "_")
+        var destination = directory.appendingPathComponent(safeName)
+        if destination.pathExtension.isEmpty {
+            destination = destination.appendingPathExtension(suggestedExtension(from: response, data: data))
+        }
+        try data.write(to: destination, options: .atomic)
+        return destination
+    }
+
+    private func suggestedExtension(from response: URLResponse, data: Data) -> String {
+        if let disposition = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition"),
+           let namePart = disposition.components(separatedBy: "filename=").last,
+           let decoded = namePart.removingPercentEncoding,
+           let dot = decoded.lastIndex(of: ".") {
+            return String(decoded[decoded.index(after: dot)...]).lowercased()
+        }
+        if data.starts(with: [0x25, 0x50, 0x44, 0x46]) { return "pdf" }
+        if data.starts(with: [0x50, 0x4B]) { return "docx" }
+        return "dat"
     }
 
     /// 附件 / 正文下载地址
