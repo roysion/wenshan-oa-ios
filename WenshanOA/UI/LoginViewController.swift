@@ -358,8 +358,14 @@ final class LoginViewController: UIViewController {
 
             // 上次登录过：直接用已持久化的 Cookie 进工作台，会话失效会自动退回登录页
             if AppSettings.shared.hasSession {
-                RootCoordinator.shared.showWorkspace(baseURL: base, sessionID: "")
-                return
+                let probe = OAAPI(baseURL: base)
+                if (try? await probe.fetchContext()) != nil {
+                    OASession.shared.configure(baseURL: base)
+                    RootCoordinator.shared.showWorkspace(baseURL: base, sessionID: "")
+                    return
+                }
+                AppSettings.shared.hasSession = false
+                showMessage("上次的登录已过期，请重新登录")
             }
 
             let settings = try await client.fetchSettings()

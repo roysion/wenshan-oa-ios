@@ -79,6 +79,7 @@ final class DocDetailViewController: UIViewController {
         titleButton.titleLabel?.lineBreakMode = .byWordWrapping
         titleButton.addTarget(self, action: #selector(didTapTitle), for: .touchUpInside)
         stack.addArrangedSubview(titleButton)
+        makeCopyable(titleButton, text: item.title)
 
         let hint = UILabel()
         hint.text = "点击标题可查看正式文件"
@@ -151,6 +152,18 @@ final class DocDetailViewController: UIViewController {
         ])
     }
 
+    private var copyDelegates: [CopyMenuDelegate] = []
+
+    @discardableResult
+    private func makeCopyable(_ view: UIView, text: String) -> UIView {
+        guard !text.isEmpty else { return view }
+        view.isUserInteractionEnabled = true
+        let delegate = CopyMenuDelegate(text: text)
+        copyDelegates.append(delegate)
+        view.addInteraction(UIContextMenuInteraction(delegate: delegate))
+        return view
+    }
+
     private func makeTag(_ text: String, color: UIColor) -> UILabel {
         let label = UILabel()
         label.text = text
@@ -175,7 +188,6 @@ final class DocDetailViewController: UIViewController {
         retryButton.isHidden = true
 
         let api = self.api
-        let rowID = item.id
         Task {
             var detailResult: OADocDetail?
             var opinionResult: [OAOpinion] = []
@@ -184,18 +196,19 @@ final class DocDetailViewController: UIViewController {
             var errorMessage: String?
 
             do {
-                detailResult = try await api.fetchDetail(rowID: rowID)
+                detailResult = try await api.fetchDetail(item: self.item)
             } catch {
                 errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             }
-            opinionResult = (try? await api.fetchOpinions(mainID: rowID)) ?? []
-            attachResult = (try? await api.fetchAttachments(rowID: rowID)) ?? []
-            mainResult = try? await api.fetchMainDocument(rowID: rowID)
+            opinionResult = (try? await api.fetchOpinions(item: self.item)) ?? []
+            attachResult = (try? await api.fetchAttachments(item: self.item)) ?? []
+            mainResult = try? await api.fetchMainDocument(item: self.item)
 
             await MainActor.run {
                 self.spinner.stopAnimating()
                 self.spinner.isHidden = true
-                if let errorMessage, detailResult == nil {
+                // 详情字段取不到不算致命错误：正文/附件仍可查看
+                if let errorMessage, detailResult == nil, mainResult == nil, attachResult.isEmpty {
                     self.errorLabel.text = errorMessage
                     self.errorLabel.isHidden = false
                     self.retryButton.isHidden = false
@@ -324,6 +337,7 @@ final class DocDetailViewController: UIViewController {
             valueLabel.textColor = Theme.text
             valueLabel.numberOfLines = 0
 
+            makeCopyable(valueLabel, text: pair.1)
             let row = UIStackView(arrangedSubviews: [keyLabel, valueLabel])
             row.axis = .horizontal
             row.spacing = 8
@@ -409,6 +423,7 @@ final class DocDetailViewController: UIViewController {
             body.textColor = Theme.text
             body.numberOfLines = 0
 
+            makeCopyable(body, text: opinion.opinion)
             let group = UIStackView(arrangedSubviews: [header, body])
             group.axis = .vertical
             group.spacing = 4
@@ -491,5 +506,29 @@ final class FilePreviewer: NSObject, QLPreviewControllerDataSource {
 
     func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
         url as NSURL
+    }
+}
+
+
+/// 长按弹出「复制」菜单
+final class CopyMenuDelegate: NSObject, UIContextMenuInteractionDelegate {
+    private let text: String
+
+    init(text: String) {
+        self.text = text
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        configurationForMenuAtLocation location: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            guard let self else { return nil }
+            let copy = UIAction(title: "复制", image: UIImage(systemName: "doc.on.doc")) { _ in
+                UIPasteboard.general.string = self.text
+                Haptics.success()
+            }
+            return UIMenu(title: "", children: [copy])
+        }
     }
 }

@@ -99,8 +99,19 @@ final class DocListViewController: UIViewController {
         ])
     }
 
+    private var didWaitForContext = false
+
     @objc func refresh() {
         guard !isLoading else { return }
+        if OASession.shared.context.ognID.isEmpty && !didWaitForContext {
+            didWaitForContext = true
+            OASession.shared.loadContextIfNeeded()
+            Task {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                await MainActor.run { self.refresh() }
+            }
+            return
+        }
         isLoading = true
         page = 1
         hasMore = true

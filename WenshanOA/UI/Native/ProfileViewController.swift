@@ -119,7 +119,7 @@ final class ProfileViewController: UIViewController {
             return
         }
         let start = base.appendingPathComponent("/bsys/portal/indexAction")
-        let web = MainWebViewController(baseURL: base, startURL: start)
+        let web = WebFallbackViewController(startURL: start)
         let nav = UINavigationController(rootViewController: web)
         nav.modalPresentationStyle = .fullScreen
         present(nav, animated: true)

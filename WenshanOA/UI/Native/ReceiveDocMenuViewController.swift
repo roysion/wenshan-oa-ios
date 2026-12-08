@@ -9,10 +9,45 @@ final class ReceiveDocMenuViewController: UIViewController {
         let subtitle: String?
         let source: OAListSource?
         let special: Special?
+        var showsCount: Bool = false
         enum Special { case historyYears, starred }
     }
 
     private var sections: [(title: String, items: [Item])] = []
+    private var counts: [OAListSource: Int] = [:]
+    private var didLoadCounts = false
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if !didLoadCounts {
+            didLoadCounts = true
+            loadCounts()
+        }
+    }
+
+    private func loadCounts() {
+        guard let api = OASession.shared.api else { return }
+        let context = OASession.shared.context
+        let sources: [OAListSource] = [
+            .waitRecv(fenlei: "1"), .waitRecv(fenlei: "2"), .waitRecv(fenlei: "4"),
+            .waitRecv(fenlei: "3"), .innerWait,
+        ]
+        Task {
+            var result: [OAListSource: Int] = [:]
+            await withTaskGroup(of: (OAListSource, Int).self) { group in
+                for source in sources {
+                    group.addTask { (source, await api.fetchCount(source: source, context: context)) }
+                }
+                for await (source, count) in group {
+                    result[source] = count
+                }
+            }
+            await MainActor.run {
+                self.counts = result
+                self.tableView.reloadData()
+            }
+        }
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -55,11 +90,11 @@ final class ReceiveDocMenuViewController: UIViewController {
             (
                 "待阅",
                 [
-                    Item(title: "待阅上级来文", subtitle: nil, source: .waitRecv(fenlei: "1"), special: nil),
-                    Item(title: "待阅其他来文", subtitle: nil, source: .waitRecv(fenlei: "2"), special: nil),
-                    Item(title: "待阅会议通知", subtitle: nil, source: .waitRecv(fenlei: "4"), special: nil),
-                    Item(title: "待阅信息", subtitle: nil, source: .waitRecv(fenlei: "3"), special: nil),
-                    Item(title: "待阅内部来文", subtitle: nil, source: .innerWait, special: nil),
+                    Item(title: "待阅上级来文", subtitle: nil, source: .waitRecv(fenlei: "1"), special: nil, showsCount: true),
+                    Item(title: "待阅其他来文", subtitle: nil, source: .waitRecv(fenlei: "2"), special: nil, showsCount: true),
+                    Item(title: "待阅会议通知", subtitle: nil, source: .waitRecv(fenlei: "4"), special: nil, showsCount: true),
+                    Item(title: "待阅信息", subtitle: nil, source: .waitRecv(fenlei: "3"), special: nil, showsCount: true),
+                    Item(title: "待阅内部来文", subtitle: nil, source: .innerWait, special: nil, showsCount: true),
                 ]
             ),
             (
@@ -123,7 +158,7 @@ final class ReceiveDocMenuViewController: UIViewController {
             return
         }
         let start = base.appendingPathComponent("/bsys/portal/indexAction")
-        let web = MainWebViewController(baseURL: base, startURL: start)
+        let web = WebFallbackViewController(startURL: start)
         let nav = UINavigationController(rootViewController: web)
         nav.modalPresentationStyle = .fullScreen
         present(nav, animated: true)
@@ -156,7 +191,28 @@ extension ReceiveDocMenuViewController: UITableViewDataSource, UITableViewDelega
         content.image = UIImage(systemName: icon(for: item))
         content.imageProperties.tintColor = Theme.brand
         cell.contentConfiguration = content
-        cell.accessoryType = .disclosureIndicator
+        if item.showsCount, let source = item.source, counts[source] != nil {
+            let count = counts[source] ?? 0
+            if count > 0 {
+                let badge = UILabel()
+                badge.text = count >= 99 ? "99+" : "\(count)"
+                badge.font = .systemFont(ofSize: 13, weight: .semibold)
+                badge.textColor = .white
+                badge.backgroundColor = Theme.danger
+                badge.textAlignment = .center
+                badge.layer.cornerRadius = 10
+                badge.layer.masksToBounds = true
+                let width = max(20, badge.intrinsicContentSize.width + 12)
+                badge.frame = CGRect(x: 0, y: 0, width: width, height: 20)
+                cell.accessoryView = badge
+            } else {
+                cell.accessoryView = nil
+                cell.accessoryType = .disclosureIndicator
+            }
+        } else {
+            cell.accessoryView = nil
+            cell.accessoryType = .disclosureIndicator
+        }
         return cell
     }
 

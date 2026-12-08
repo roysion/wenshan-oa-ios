@@ -164,7 +164,7 @@ final class HomeViewController: UIViewController {
                 for category in OADocCategory.allCases {
                     group.addTask {
                         do {
-                            let items = try await api.fetchDocuments(category: category, page: 1, rows: 5, context: context)
+                            let items = try await api.fetchDocuments(category: category, page: 1, rows: 99, context: context)
                             return (category, .success(items))
                         } catch {
                             return (category, .failure(error))
@@ -232,8 +232,8 @@ final class CategoryCardView: UIView {
         titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
         titleLabel.textColor = Theme.text
 
-        countLabel.font = .systemFont(ofSize: 12, weight: .medium)
-        countLabel.textColor = Theme.textSecondary
+        countLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        countLabel.textColor = Theme.danger
 
         let moreButton = UIButton(type: .system)
         moreButton.setTitle("查看全部", for: .normal)
@@ -289,7 +289,13 @@ final class CategoryCardView: UIView {
 
     func apply(items newItems: [OADocItem]) {
         items = newItems
-        countLabel.text = newItems.isEmpty ? "" : "\(newItems.count)"
+        if newItems.isEmpty {
+            countLabel.text = ""
+        } else if newItems.count >= 99 {
+            countLabel.text = "99+"
+        } else {
+            countLabel.text = "\(newItems.count)"
+        }
         rowsStack.arrangedSubviews.forEach {
             rowsStack.removeArrangedSubview($0)
             $0.removeFromSuperview()

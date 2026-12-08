@@ -4,6 +4,7 @@ import Foundation
 
 struct OADocItem: Identifiable, Hashable {
     let id: String
+    let mainId: String
     let title: String
     let recvDate: Date?
     let sender: String?
@@ -215,6 +216,7 @@ final class OAAPI {
             let attach = Int((row["attachCount"] as? String) ?? (row["attachcount"] as? String) ?? "0") ?? 0
             return OADocItem(
                 id: id,
+                mainId: (row["mainId"] as? String) ?? (row["mainid"] as? String) ?? id,
                 title: title,
                 recvDate: date,
                 sender: sender,
@@ -228,15 +230,31 @@ final class OAAPI {
 
     // MARK: 详情
 
-    func fetchDetail(rowID: String) async throws -> OADocDetail {
-        let json = try await post(path: "/doc/recvDoc/queryExecuteResult", form: "rowid=\(rowID)")
-        guard let fields = json["data"] as? [String: Any] else {
-            throw OAAPIError.decode("详情为空")
+    func fetchDetail(item: OADocItem) async throws -> OADocDetail {
+        var lastError: Error?
+        for candidate in [item.id, item.mainId] where !candidate.isEmpty {
+            do {
+                let json = try await post(path: "/doc/recvDoc/queryExecuteResult", form: "rowid=\(candidate)")
+                if let fields = json["data"] as? [String: Any], !fields.isEmpty {
+                    return OADocDetail(fields: fields)
+                }
+            } catch {
+                lastError = error
+            }
         }
-        return OADocDetail(fields: fields)
+        throw lastError ?? OAAPIError.server("当前数据不存在")
     }
 
-    func fetchOpinions(mainID: String) async throws -> [OAOpinion] {
+    func fetchOpinions(item: OADocItem) async throws -> [OAOpinion] {
+        for candidate in [item.id, item.mainId] where !candidate.isEmpty {
+            if let opinions = try? await opinions(mainID: candidate), !opinions.isEmpty {
+                return opinions
+            }
+        }
+        return []
+    }
+
+    private func opinions(mainID: String) async throws -> [OAOpinion] {
         let json = try await post(path: "/doc/recvDoc/opinions", form: "mainId=\(mainID)")
         guard let rows = json["data"] as? [[String: Any]] else { return [] }
         return rows.compactMap { row in
@@ -252,27 +270,41 @@ final class OAAPI {
         }
     }
 
-    func fetchAttachments(rowID: String) async throws -> [OAAttachment] {
-        try await fetchAttachList(rowID: rowID, type: "1", isMain: false)
+    func fetchAttachments(item: OADocItem) async throws -> [OAAttachment] {
+        try await fetchAttachList(ids: [item.id, item.mainId], type: "1", isMain: false)
     }
 
     /// 正式文件（正文）：getAttach 的 type=0
-    func fetchMainDocument(rowID: String) async throws -> OAAttachment? {
-        try await fetchAttachList(rowID: rowID, type: "0", isMain: true).first
+    func fetchMainDocument(item: OADocItem) async throws -> OAAttachment? {
+        try await fetchAttachList(ids: [item.id, item.mainId], type: "0", isMain: true).first
     }
 
-    private func fetchAttachList(rowID: String, type: String, isMain: Bool) async throws -> [OAAttachment] {
-        let json = try await post(path: "/doc/attach/getAttach", form: "rowid=\(rowID)&type=\(type)")
-        guard let rows = json["data"] as? [[String: Any]] else { return [] }
-        return rows.compactMap { row in
-            let name = (row["sourceFile"] as? String)
-                ?? (row["fileName"] as? String)
-                ?? (row["name"] as? String)
-            guard let name, !name.isEmpty else { return nil }
-            let identifier = (row["id"] as? String) ?? (row["fileId"] as? String) ?? UUID().uuidString
-            let fileID = row["fileId"] as? String
-            let size = Int((row["fileSize"] as? String) ?? "") ?? (row["fileSize"] as? Int) ?? 0
-            return OAAttachment(id: identifier, name: name, fileId: fileID, size: size, isMainDocument: isMain)
+    private func fetchAttachList(ids: [String], type: String, isMain: Bool) async throws -> [OAAttachment] {
+        for rowID in ids where !rowID.isEmpty {
+            let json = try await post(path: "/doc/attach/getAttach", form: "rowid=\(rowID)&type=\(type)")
+            guard let rows = json["data"] as? [[String: Any]], !rows.isEmpty else { continue }
+            let parsed = rows.compactMap { row -> OAAttachment? in
+                let name = (row["sourceFile"] as? String)
+                    ?? (row["fileName"] as? String)
+                    ?? (row["name"] as? String)
+                guard let name, !name.isEmpty else { return nil }
+                let identifier = (row["id"] as? String) ?? (row["fileId"] as? String) ?? UUID().uuidString
+                let fileID = row["fileId"] as? String
+                let size = Int((row["fileSize"] as? String) ?? "") ?? (row["fileSize"] as? Int) ?? 0
+                return OAAttachment(id: identifier, name: name, fileId: fileID, size: size, isMainDocument: isMain)
+            }
+            if !parsed.isEmpty { return parsed }
+        }
+        return []
+    }
+
+    /// 数量统计（待阅等列表用；最多取 99 条用于显示 “99+”）
+    func fetchCount(source: OAListSource, context: OAContext, limit: Int = 99) async -> Int {
+        do {
+            let items = try await fetchDocuments(source: source, page: 1, rows: limit, context: context)
+            return items.count
+        } catch {
+            return 0
         }
     }
 

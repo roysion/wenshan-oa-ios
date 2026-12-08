@@ -32,14 +32,16 @@ final class MainWebViewController: UIViewController {
         self.baseURL = baseURL
         self.sessionID = sessionID
         self.startURL = baseURL.appendingPathComponent("/bsys/portal/\(sessionID)/switch")
+        self.fullWebMode = false
         DownloadsStorage.ensureDirectory()
         super.init(nibName: nil, bundle: nil)
     }
 
-    init(baseURL: URL, startURL: URL) {
+    init(baseURL: URL, startURL: URL, fullWebMode: Bool = false) {
         self.baseURL = baseURL
         self.sessionID = ""
         self.startURL = startURL
+        self.fullWebMode = fullWebMode
         DownloadsStorage.ensureDirectory()
         super.init(nibName: nil, bundle: nil)
     }
@@ -57,10 +59,23 @@ final class MainWebViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = Theme.background
+        if fullWebMode {
+            title = "完整功能"
+            navigationController?.setNavigationBarHidden(false, animated: false)
+        }
         buildChrome()
         buildWebView()
         buildErrorOverlay()
-        loadPortal()
+        if presentingViewController != nil {
+            navigationItem.rightBarButtonItem = UIBarButtonItem(
+                barButtonSystemItem: .close,
+                target: self,
+                action: #selector(closeSelf)
+            )
+        }
+        CookieBridge.syncToWebKit { [weak self] in
+            self?.loadPortal()
+        }
         requestBadgePermissionIfNeeded()
     }
 
@@ -107,7 +122,9 @@ final class MainWebViewController: UIViewController {
         configuration.websiteDataStore = .default()
 
         let controller = WKUserContentController()
-        controller.addUserScript(MobileAdapter.makeUserScript())
+        if !fullWebMode {
+            controller.addUserScript(MobileAdapter.makeUserScript())
+        }
         let proxy = ScriptMessageProxy(handler: self)
         controller.add(proxy, name: MobileAdapter.messageHandlerName)
         configuration.userContentController = controller
@@ -261,6 +278,10 @@ final class MainWebViewController: UIViewController {
           if (f && f.contentWindow) { f.contentWindow.location.reload(); return true; }
           location.reload(); return false; })()
         """)
+    }
+
+    @objc private func closeSelf() {
+        dismiss(animated: true)
     }
 
     @objc private func didTapRetry() {
