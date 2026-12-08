@@ -3,7 +3,7 @@ import WebKit
 
 /// 注入到 OA 门户里的桥接脚本。
 /// 职责：隐藏 OA 自带的 PC 端外壳（顶栏/侧边栏/标签栏）、把全部功能菜单与标签状态交给原生、
-/// 让 iframe 内页在窄屏上重排成单列并自适应宽度。
+/// 让 iframe 内页在窄屏上可用（仪表盘重排成单列，老式 JSP 页面按桌面宽度缩放后整体适配）。
 /// 这段脚本已在 393x852 的真实尺寸下对着线上 OA 验证过。
 enum MobileAdapter {
     static let messageHandlerName = "oaBridge"
@@ -149,11 +149,16 @@ enum MobileAdapter {
       // ---------- iframe 自适应宽度 ----------
       var MIN_SCALE = 0.5;
 
-      function injectInnerCSS(doc) {
+      function injectStyle(doc, css) {
         if (doc.querySelector('style[data-oa-fit]')) { return; }
         var inner = doc.createElement('style');
         inner.setAttribute('data-oa-fit', '1');
-        inner.appendChild(doc.createTextNode(
+        inner.appendChild(doc.createTextNode(css));
+        (doc.head || doc.documentElement).appendChild(inner);
+      }
+
+      function injectDashboardCSS(doc) {
+        injectStyle(doc,
           'html{-webkit-text-size-adjust:100% !important}' +
           'body{overflow-x:hidden !important}' +
           'input,select,textarea,button{max-width:100% !important}' +
@@ -165,13 +170,35 @@ enum MobileAdapter {
           'margin:0 0 10px 0 !important;box-sizing:border-box !important}' +
           '.protal-title .title-right{width:auto !important;max-width:100% !important;overflow-x:auto !important}' +
           '.protal-module{height:auto !important;min-height:40px !important}' +
-          '.datagrid,.datagrid-view,.datagrid-body,.datagrid-view2{max-width:100% !important}' +
-          '.datagrid-view,.datagrid-body{overflow-x:auto !important;-webkit-overflow-scrolling:touch}' +
           '.col-md-1,.col-md-2,.col-md-3,.col-md-4,.col-md-5,.col-md-6,.col-md-7,.col-md-8,.col-md-9,.col-md-10,.col-md-11,.col-md-12,' +
           '.col-lg-1,.col-lg-2,.col-lg-3,.col-lg-4,.col-lg-5,.col-lg-6,.col-lg-7,.col-lg-8,.col-lg-9,.col-lg-10,.col-lg-11,.col-lg-12{' +
           'float:none !important;width:100% !important;max-width:100% !important}'
-        ));
-        (doc.head || doc.documentElement).appendChild(inner);
+        );
+      }
+
+      function injectFormCSS(doc) {
+        injectStyle(doc,
+          'html{-webkit-text-size-adjust:100% !important}' +
+          'input,select,textarea,button{max-width:100% !important}' +
+          'td,th,label{white-space:nowrap !important}' +
+          '.datagrid-view,.datagrid-body{overflow-x:auto !important;-webkit-overflow-scrolling:touch}' +
+          'body{overflow-x:hidden !important}'
+        );
+      }
+
+      /// 把「文件标题：」这类短标签改成不换行，避免被逐字竖排
+      function fixShortLabels(doc) {
+        if (doc.__oaLabelsFixed) { return; }
+        doc.__oaLabelsFixed = true;
+        var nodes = doc.querySelectorAll('td, th, span, label, div');
+        for (var i = 0; i < nodes.length && i < 4000; i++) {
+          var el = nodes[i];
+          if (el.children.length > 0) { continue; }
+          var text = (el.textContent || '').trim();
+          if (text.length > 0 && text.length <= 12 && /[：:]$/.test(text)) {
+            el.style.whiteSpace = 'nowrap';
+          }
+        }
       }
 
       function measure(doc) {
@@ -185,13 +212,22 @@ enum MobileAdapter {
           var available = frame.clientWidth || document.documentElement.clientWidth;
           if (available < 50) { return; }
 
-          injectInnerCSS(doc);
-
-          // 首页顶部那个「来文类型」筛选条在窄屏会浮在卡片上，隐藏掉（列表页自身有筛选）
-          var filterModule = doc.querySelector('.protal-div > .protal-module');
-          if (filterModule && filterModule.querySelector('select') && !filterModule.__oaHidden) {
-            filterModule.__oaHidden = true;
-            filterModule.style.display = 'none';
+          var isDashboard = !!doc.querySelector('.protal-div');
+          if (isDashboard) {
+            injectDashboardCSS(doc);
+            var filterModule = doc.querySelector('.protal-div > .protal-module');
+            if (filterModule && filterModule.querySelector('select') && !filterModule.__oaHidden) {
+              filterModule.__oaHidden = true;
+              filterModule.style.display = 'none';
+            }
+          } else {
+            injectFormCSS(doc);
+            fixShortLabels(doc);
+            // 老 JSP 页面是桌面固定宽度：先撑到 720px 再整体缩放，避免右侧被截断
+            if (!doc.body.__oaMinWidth) {
+              doc.body.__oaMinWidth = true;
+              doc.body.style.minWidth = '720px';
+            }
           }
 
           doc.documentElement.style.zoom = '';
