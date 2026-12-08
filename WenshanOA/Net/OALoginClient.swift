@@ -130,6 +130,17 @@ final class OALoginClient {
         return sessionID
     }
 
+    /// 登录后访问 /switch 页，让服务端把 _as_bsessionid 写入 Cookie（原生接口复用该会话）
+    func establishSession(bsessionID: String) async throws {
+        var request = URLRequest(url: switchURL(sessionID: bsessionID))
+        request.timeoutInterval = 20
+        request.setValue(
+            baseURL.absoluteString + "/bsys/portal/login-jyj.html",
+            forHTTPHeaderField: "Referer"
+        )
+        _ = try? await session.data(for: request)
+    }
+
     /// 返回登录后的跳转地址（会写入 _as_bsessionid Cookie）
     func switchURL(sessionID: String) -> URL {
         baseURL.appendingPathComponent("/bsys/portal/\(sessionID)/switch")
