@@ -72,7 +72,6 @@ final class MainWebViewController: UIViewController {
         navBar.moreButton.addTarget(self, action: #selector(didTapMore), for: .touchUpInside)
 
         tabStrip.delegate = self
-        tabStrip.isHidden = true
 
         view.addSubview(navBar)
         view.addSubview(tabStrip)
@@ -368,7 +367,6 @@ extension MainWebViewController: WKScriptMessageHandler {
     private func applyTabs(_ raw: [RawTab]) {
         tabs = raw.map { TabStripView.Tab(id: $0.id, title: $0.title, active: $0.active, closable: $0.closable) }
         tabStrip.update(tabs: tabs)
-        tabStrip.isHidden = tabs.isEmpty
         if let active = tabs.first(where: { $0.active }), !active.title.isEmpty {
             navBar.title = active.title
         }

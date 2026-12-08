@@ -13,7 +13,6 @@ final class NavBarView: UIView {
         set {
             guard titleLabel.text != newValue else { return }
             titleLabel.text = newValue
-            UIView.transition(with: titleLabel, duration: 0.18, options: .transitionCrossDissolve) {}
         }
     }
 
