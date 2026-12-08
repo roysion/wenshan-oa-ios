@@ -72,10 +72,16 @@ final class AccountStore {
     func archiveCookies(for accountID: String) {
         let cookies = HTTPCookieStorage.shared.cookies ?? []
         let properties = cookies.map { cookie -> [String: Any] in
-            cookie.properties?
-                .reduce(into: [String: Any]()) { result, pair in
-                    result[pair.key.rawValue] = pair.value
-                } ?? [:]
+            guard let raw = cookie.properties else { return [:] }
+            var serialized: [String: Any] = [:]
+            for (key, value) in raw {
+                if let date = value as? Date {
+                    serialized[key.rawValue] = ["__date__": date.timeIntervalSince1970]
+                } else if value is String || value is NSNumber {
+                    serialized[key.rawValue] = value
+                }
+            }
+            return serialized
         }
         guard let data = try? JSONSerialization.data(withJSONObject: properties) else { return }
         let text = data.base64EncodedString()
@@ -103,7 +109,11 @@ final class AccountStore {
         for properties in list {
             var dict: [HTTPCookiePropertyKey: Any] = [:]
             for (key, value) in properties {
-                dict[HTTPCookiePropertyKey(key)] = value
+                if let wrapper = value as? [String: Any], let timestamp = wrapper["__date__"] as? Double {
+                    dict[HTTPCookiePropertyKey(key)] = Date(timeIntervalSince1970: timestamp)
+                } else {
+                    dict[HTTPCookiePropertyKey(key)] = value
+                }
             }
             if let cookie = HTTPCookie(properties: dict) {
                 HTTPCookieStorage.shared.setCookie(cookie)

@@ -66,7 +66,7 @@ final class OAAlertCenter {
         content.title = "新的待阅公文"
         content.body = "有 \(count) 条新的公文等待阅办"
         content.sound = .default
-        content.badge = NSNumber(value: lastTotal + count)
+        content.badge = NSNumber(value: max(0, (lastTotal < 0 ? 0 : lastTotal) + count))
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request) { _ in }
     }

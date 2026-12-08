@@ -48,6 +48,14 @@ final class AppTabBarController: UITabBarController {
             selectedImage: UIImage(systemName: "person.fill")
         )
 
+        NotificationCenter.default.addObserver(
+            forName: .oaContextLoaded,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.startAlertsIfReady()
+        }
+
         viewControllers = [
             UINavigationController(rootViewController: home),
             UINavigationController(rootViewController: receive),
@@ -61,13 +69,6 @@ final class AppTabBarController: UITabBarController {
         super.viewDidAppear(animated)
         OASession.shared.loadContextIfNeeded()
         startAlertsIfReady()
-        NotificationCenter.default.addObserver(
-            forName: .oaContextLoaded,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            self?.startAlertsIfReady()
-        }
     }
 
     private func startAlertsIfReady() {
