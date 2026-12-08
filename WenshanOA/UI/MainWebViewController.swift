@@ -6,6 +6,7 @@ final class MainWebViewController: UIViewController {
     private let baseURL: URL
     private let startURL: URL
     private let sessionID: String
+    private let fullWebMode: Bool
 
     private let navBar = NavBarView()
     private let tabStrip = TabStripView()
