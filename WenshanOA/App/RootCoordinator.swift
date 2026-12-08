@@ -14,11 +14,13 @@ final class RootCoordinator {
         return LoginViewController()
     }
 
+    /// 登录成功后进入原生主界面
     func showWorkspace(baseURL: URL, sessionID: String) {
-        let controller = MainWebViewController(baseURL: baseURL, sessionID: sessionID)
+        let controller = AppTabBarController(baseURL: baseURL)
         setRoot(controller)
     }
 
+    /// 网页兜底：完整门户（用于无法原生的功能）
     func showWorkspace(baseURL: URL, startURL: URL) {
         let controller = MainWebViewController(baseURL: baseURL, startURL: startURL)
         setRoot(controller)

@@ -358,10 +358,7 @@ final class LoginViewController: UIViewController {
 
             // 上次登录过：直接用已持久化的 Cookie 进工作台，会话失效会自动退回登录页
             if AppSettings.shared.hasSession {
-                RootCoordinator.shared.showWorkspace(
-                    baseURL: base,
-                    startURL: base.appendingPathComponent("/bsys/portal/indexAction")
-                )
+                RootCoordinator.shared.showWorkspace(baseURL: base, sessionID: "")
                 return
             }
 
@@ -488,6 +485,8 @@ final class LoginViewController: UIViewController {
                 guard let base = ProxyManager.shared.baseURL else {
                     throw OALoginError.network("本地代理已断开")
                 }
+                // 建立原生接口需要的会话 Cookie
+                await (try? client.establishSession(bsessionID: sessionID))
                 settings.hasSession = true
                 RootCoordinator.shared.showWorkspace(baseURL: base, sessionID: sessionID)
             } catch {

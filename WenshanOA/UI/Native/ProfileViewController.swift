@@ -1,0 +1,172 @@
+import UIKit
+
+/// 我的：账号、连接方式、设置、退出
+final class ProfileViewController: UIViewController {
+    private let api: OAAPI
+    private let tableView = UITableView(frame: .zero, style: .insetGrouped)
+
+    private struct Row {
+        let title: String
+        let detail: String?
+        let symbol: String
+        let action: () -> Void
+    }
+
+    private var sections: [(title: String, rows: [Row])] = []
+
+    init(api: OAAPI) {
+        self.api = api
+        super.init(nibName: nil, bundle: nil)
+        title = "我的"
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = Theme.background
+        navigationController?.navigationBar.prefersLargeTitles = true
+        buildTable()
+        rebuildSections()
+        NotificationCenter.default.addObserver(
+            forName: .proxyStateChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.rebuildSections()
+            self?.tableView.reloadData()
+        }
+    }
+
+    private func buildTable() {
+        tableView.backgroundColor = Theme.background
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "cell")
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(tableView)
+        tableView.pinToEdges(of: view)
+    }
+
+    private func rebuildSections() {
+        let settings = AppSettings.shared
+        let proxyState = ProxyManager.shared.state.displayText
+
+        sections = [
+            (
+                "账号",
+                [
+                    Row(title: "登录账号", detail: settings.username.isEmpty ? "—" : settings.username, symbol: "person.crop.circle", action: {}),
+                    Row(title: "OA 服务器", detail: settings.server.authority, symbol: "server.rack", action: {}),
+                    Row(title: "机构码", detail: settings.server.unitCode, symbol: "building.2", action: {}),
+                ]
+            ),
+            (
+                "连接",
+                [
+                    Row(
+                        title: "内网访问方式",
+                        detail: "\(settings.proxy.mode.title) · \(proxyState)",
+                        symbol: "network",
+                        action: { [weak self] in self?.openSettings() }
+                    ),
+                ]
+            ),
+            (
+                "更多",
+                [
+                    Row(
+                        title: "完整功能（网页模式）",
+                        detail: "发文起草等复杂表单",
+                        symbol: "safari",
+                        action: { [weak self] in self?.openWebFallback() }
+                    ),
+                    Row(
+                        title: "退出登录",
+                        detail: nil,
+                        symbol: "rectangle.portrait.and.arrow.right",
+                        action: { [weak self] in self?.confirmLogout() }
+                    ),
+                ]
+            ),
+        ]
+    }
+
+    private func openSettings() {
+        let controller = SettingsViewController()
+        controller.onSaved = { [weak self] in
+            self?.rebuildSections()
+            self?.tableView.reloadData()
+        }
+        let nav = UINavigationController(rootViewController: controller)
+        present(nav, animated: true)
+    }
+
+    private func openWebFallback() {
+        guard let base = ProxyManager.shared.baseURL else {
+            showAlert(title: "未连接", message: "本地代理尚未就绪，请先在设置中检查连接")
+            return
+        }
+        let start = base.appendingPathComponent("/bsys/portal/indexAction")
+        let web = MainWebViewController(baseURL: base, startURL: start)
+        let nav = UINavigationController(rootViewController: web)
+        nav.modalPresentationStyle = .fullScreen
+        present(nav, animated: true)
+    }
+
+    private func confirmLogout() {
+        let alert = UIAlertController(title: "退出登录", message: "将清除本机会话，需要重新登录。", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "退出", style: .destructive) { [weak self] _ in
+            self?.performLogout()
+        })
+        present(alert, animated: true)
+    }
+
+    private func performLogout() {
+        HTTPCookieStorage.shared.removeCookies(since: .distantPast)
+        AppSettings.shared.hasSession = false
+        RootCoordinator.shared.showLogin()
+    }
+}
+
+extension ProfileViewController: UITableViewDataSource, UITableViewDelegate {
+    func numberOfSections(in tableView: UITableView) -> Int {
+        sections.count
+    }
+
+    func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        sections[section].title
+    }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        sections[section].rows.count
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "cell", for: indexPath)
+        let row = sections[indexPath.section].rows[indexPath.row]
+
+        var content = UIListContentConfiguration.valueCell()
+        content.text = row.title
+        content.secondaryText = row.detail
+        content.secondaryTextProperties.color = Theme.textTertiary
+        content.secondaryTextProperties.font = .systemFont(ofSize: 13)
+        content.image = UIImage(systemName: row.symbol)
+        content.imageProperties.tintColor = row.title == "退出登录" ? Theme.danger : Theme.brand
+        cell.contentConfiguration = content
+        cell.accessoryType = row.title == "退出登录" ? .none : .disclosureIndicator
+        if row.title == "退出登录" {
+            cell.textLabel?.textColor = Theme.danger
+        }
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        Haptics.tap()
+        sections[indexPath.section].rows[indexPath.row].action()
+    }
+}
