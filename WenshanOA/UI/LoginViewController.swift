@@ -68,7 +68,7 @@ final class LoginViewController: UIViewController {
     private func buildUI() {
         let settingsButton = UIButton(type: .system)
         settingsButton.setImage(UIImage(systemName: "gearshape"), for: .normal)
-        settingsButton.tintColor = Theme.secondaryText
+        settingsButton.tintColor = Theme.textSecondary
         settingsButton.addTarget(self, action: #selector(didTapSettings), for: .touchUpInside)
         settingsButton.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(settingsButton)
@@ -115,7 +115,7 @@ final class LoginViewController: UIViewController {
 
         subtitleLabel.text = "文山州教育和体育局协同办公平台"
         subtitleLabel.font = .systemFont(ofSize: 13)
-        subtitleLabel.textColor = Theme.secondaryText
+        subtitleLabel.textColor = Theme.textSecondary
         subtitleLabel.textAlignment = .center
         subtitleLabel.numberOfLines = 0
 
@@ -141,7 +141,7 @@ final class LoginViewController: UIViewController {
 
         proxyStatusLabel.text = "正在检查网络…"
         proxyStatusLabel.font = .systemFont(ofSize: 13)
-        proxyStatusLabel.textColor = Theme.secondaryText
+        proxyStatusLabel.textColor = Theme.textSecondary
         proxyStatusLabel.numberOfLines = 2
 
         proxyStatusButton.setTitle("配置", for: .normal)
@@ -164,17 +164,26 @@ final class LoginViewController: UIViewController {
         usernameField.textContentType = .username
         usernameField.returnKeyType = .next
         usernameField.delegate = self
+        usernameField.backgroundColor = .clear
+        usernameField.clearButtonMode = .never
+        usernameField.heightAnchor.constraint(equalToConstant: 52).isActive = true
 
         passwordField.placeholder = "密码"
         passwordField.isSecureTextEntry = true
         passwordField.textContentType = .password
         passwordField.returnKeyType = .next
         passwordField.delegate = self
+        passwordField.backgroundColor = .clear
+        passwordField.clearButtonMode = .never
+        passwordField.heightAnchor.constraint(equalToConstant: 52).isActive = true
 
         captchaField.placeholder = "验证码"
         captchaField.autocapitalizationType = .none
         captchaField.returnKeyType = .go
         captchaField.delegate = self
+        captchaField.backgroundColor = .clear
+        captchaField.clearButtonMode = .never
+        captchaField.heightAnchor.constraint(equalToConstant: 52).isActive = true
 
         captchaImageView.contentMode = .scaleAspectFit
         captchaImageView.layer.cornerRadius = 6
@@ -188,28 +197,41 @@ final class LoginViewController: UIViewController {
         captchaButton.clipsToBounds = true
         captchaButton.addTarget(self, action: #selector(didTapCaptcha), for: .touchUpInside)
         captchaButton.translatesAutoresizingMaskIntoConstraints = false
-        captchaButton.widthAnchor.constraint(equalToConstant: 96).isActive = true
-        captchaButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        captchaButton.widthAnchor.constraint(equalToConstant: 92).isActive = true
+        captchaButton.heightAnchor.constraint(equalToConstant: 36).isActive = true
 
         captchaRow.axis = .horizontal
         captchaRow.spacing = 10
+        captchaRow.alignment = .center
         captchaRow.addArrangedSubview(captchaField)
         captchaRow.addArrangedSubview(captchaButton)
 
+        // 像 iOS 分组表单一样：一张卡片 + 细分隔线
+        let card = ShadowView()
+        card.layer.cornerRadius = 14
+        card.translatesAutoresizingMaskIntoConstraints = false
+
+        let rows = UIStackView(arrangedSubviews: [
+            usernameField, HairlineView(), passwordField, HairlineView(), captchaRow,
+        ])
+        rows.axis = .vertical
+        rows.spacing = 0
+        rows.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(rows)
+        rows.pinToEdges(of: card, insets: UIEdgeInsets(top: 4, left: 16, bottom: 4, right: 16))
+
         rememberLabel.text = "记住密码（Face ID 解锁）"
-        rememberLabel.font = .systemFont(ofSize: 14)
-        rememberLabel.textColor = Theme.secondaryText
+        rememberLabel.font = .systemFont(ofSize: 13)
+        rememberLabel.textColor = Theme.textSecondary
         rememberSwitch.onTintColor = Theme.brand
-        rememberSwitch.transform = CGAffineTransform(scaleX: 0.85, y: 0.85)
+        rememberSwitch.transform = CGAffineTransform(scaleX: 0.82, y: 0.82)
 
         let rememberRow = UIStackView(arrangedSubviews: [rememberLabel, UIView(), rememberSwitch])
         rememberRow.axis = .horizontal
         rememberRow.alignment = .center
 
-        contentStack.addArrangedSubview(usernameField)
-        contentStack.addArrangedSubview(passwordField)
-        contentStack.addArrangedSubview(captchaRow)
-        contentStack.setCustomSpacing(6, after: captchaRow)
+        contentStack.addArrangedSubview(card)
+        contentStack.setCustomSpacing(10, after: card)
         contentStack.addArrangedSubview(rememberRow)
     }
 

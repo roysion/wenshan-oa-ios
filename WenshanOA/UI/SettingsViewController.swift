@@ -90,7 +90,7 @@ final class SettingsViewController: UIViewController {
         modeControl.selectedSegmentTintColor = Theme.brand
 
         modeDetailLabel.font = .systemFont(ofSize: 12)
-        modeDetailLabel.textColor = Theme.secondaryText
+        modeDetailLabel.textColor = Theme.textSecondary
         modeDetailLabel.numberOfLines = 0
 
         dynamicStack.axis = .vertical
@@ -100,7 +100,7 @@ final class SettingsViewController: UIViewController {
         stack.setCustomSpacing(24, after: dynamicStack)
         stack.addArrangedSubview(statusLabel)
         statusLabel.font = .systemFont(ofSize: 13)
-        statusLabel.textColor = Theme.secondaryText
+        statusLabel.textColor = Theme.textSecondary
         statusLabel.numberOfLines = 0
 
         testButton.setTitle("测试连接", for: .normal)
@@ -118,7 +118,7 @@ final class SettingsViewController: UIViewController {
         let label = UILabel()
         label.text = text
         label.font = .systemFont(ofSize: 13, weight: .semibold)
-        label.textColor = Theme.secondaryText
+        label.textColor = Theme.textSecondary
         return label
     }
 
@@ -131,7 +131,7 @@ final class SettingsViewController: UIViewController {
         let label = UILabel()
         label.text = title
         label.font = .systemFont(ofSize: 13)
-        label.textColor = Theme.secondaryText
+        label.textColor = Theme.textSecondary
 
         let container = UIStackView(arrangedSubviews: [label, field])
         container.axis = .vertical
@@ -169,7 +169,7 @@ final class SettingsViewController: UIViewController {
             let hint = UILabel()
             hint.text = "不加代理。仅当手机当前网络能直接访问 OA 地址时可用。"
             hint.font = .systemFont(ofSize: 13)
-            hint.textColor = Theme.secondaryText
+            hint.textColor = Theme.textSecondary
             hint.numberOfLines = 0
             dynamicStack.addArrangedSubview(hint)
         case .socks5:
@@ -207,7 +207,7 @@ final class SettingsViewController: UIViewController {
         let label = UILabel()
         label.text = text
         label.font = .systemFont(ofSize: 13)
-        label.textColor = Theme.secondaryText
+        label.textColor = Theme.textSecondary
         label.numberOfLines = 0
         return label
     }
@@ -247,7 +247,7 @@ final class SettingsViewController: UIViewController {
         switch state {
         case .running: statusLabel.textColor = Theme.success
         case .failed: statusLabel.textColor = Theme.danger
-        default: statusLabel.textColor = Theme.secondaryText
+        default: statusLabel.textColor = Theme.textSecondary
         }
     }
 
@@ -362,7 +362,7 @@ final class SettingsViewController: UIViewController {
         isTesting = true
         testButton.setTitle("正在测试…", for: .normal)
         statusLabel.text = "正在建立连接…"
-        statusLabel.textColor = Theme.secondaryText
+        statusLabel.textColor = Theme.textSecondary
 
         let settings = AppSettings.shared
         settings.server = server

@@ -4,18 +4,13 @@ import UserNotifications
 
 final class MainWebViewController: UIViewController {
     private let baseURL: URL
+    private let startURL: URL
     private let sessionID: String
-    private let startURL: URL?
 
-    private var webView: WKWebView!
+    private let navBar = NavBarView()
+    private let tabStrip = TabStripView()
     private let progressView = UIProgressView(progressViewStyle: .bar)
-    private let toolbar = UIView()
-    private var backButton: UIButton!
-    private var forwardButton: UIButton!
-    private var homeButton: UIButton!
-    private var zoomButton: UIButton!
-    private var moreButton: UIButton!
-    private let refreshControl = UIRefreshControl()
+    private var webView: WKWebView!
 
     private let errorContainer = UIView()
     private let errorLabel = UILabel()
@@ -24,15 +19,19 @@ final class MainWebViewController: UIViewController {
     private var messageProxy: ScriptMessageProxy?
     private var badgeDot: UIView?
 
+    private var menuItems: [OAMenuItem] = []
+    private var tabs: [TabStripView.Tab] = []
+    private var userName: String = ""
+    private var didRequestMenus = false
+
     private var downloadDestinations: [ObjectIdentifier: URL] = [:]
-    private var webViewBottomConstraint: NSLayoutConstraint?
 
     // MARK: - 初始化
 
     init(baseURL: URL, sessionID: String) {
         self.baseURL = baseURL
         self.sessionID = sessionID
-        self.startURL = nil
+        self.startURL = baseURL.appendingPathComponent("/bsys/portal/\(sessionID)/switch")
         DownloadsStorage.ensureDirectory()
         super.init(nibName: nil, bundle: nil)
     }
@@ -58,21 +57,47 @@ final class MainWebViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = Theme.background
+        buildChrome()
         buildWebView()
-        buildToolbar()
-        buildProgress()
         buildErrorOverlay()
-        loadPortalHome()
+        loadPortal()
         requestBadgePermissionIfNeeded()
     }
 
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        badgeDot?.frame = CGRect(x: moreButton.bounds.maxX - 9, y: 2, width: 7, height: 7)
-        badgeDot?.layer.cornerRadius = 3.5
-    }
+    // MARK: - 界面
 
-    // MARK: - 构建界面
+    private func buildChrome() {
+        navBar.menuButton.addTarget(self, action: #selector(didTapMenu), for: .touchUpInside)
+        navBar.refreshButton.addTarget(self, action: #selector(didTapRefresh), for: .touchUpInside)
+        navBar.moreButton.addTarget(self, action: #selector(didTapMore), for: .touchUpInside)
+
+        tabStrip.delegate = self
+        tabStrip.isHidden = true
+
+        view.addSubview(navBar)
+        view.addSubview(tabStrip)
+        view.addSubview(progressView)
+
+        progressView.progressTintColor = Theme.brand
+        progressView.trackTintColor = .clear
+        progressView.translatesAutoresizingMaskIntoConstraints = false
+        progressView.isHidden = true
+
+        NSLayoutConstraint.activate([
+            navBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            navBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            navBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+
+            tabStrip.topAnchor.constraint(equalTo: navBar.bottomAnchor),
+            tabStrip.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tabStrip.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+
+            progressView.topAnchor.constraint(equalTo: navBar.bottomAnchor),
+            progressView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            progressView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            progressView.heightAnchor.constraint(equalToConstant: 2),
+        ])
+    }
 
     private func buildWebView() {
         let configuration = WKWebViewConfiguration()
@@ -80,6 +105,7 @@ final class MainWebViewController: UIViewController {
         configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
+        configuration.websiteDataStore = .default()
 
         let controller = WKUserContentController()
         controller.addUserScript(MobileAdapter.makeUserScript())
@@ -92,22 +118,21 @@ final class MainWebViewController: UIViewController {
         webView.translatesAutoresizingMaskIntoConstraints = false
         webView.navigationDelegate = self
         webView.uiDelegate = self
-        webView.allowsBackForwardNavigationGestures = true
         webView.allowsLinkPreview = true
+        webView.allowsBackForwardNavigationGestures = false
         webView.scrollView.keyboardDismissMode = .interactive
-        webView.pageZoom = CGFloat(AppSettings.shared.pageZoom)
-        webView.scrollView.refreshControl = refreshControl
-        refreshControl.addTarget(self, action: #selector(didPullToRefresh), for: .valueChanged)
-
-        view.addSubview(webView)
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.isOpaque = false
+        webView.backgroundColor = Theme.background
+        webView.scrollView.backgroundColor = Theme.background
+        view.insertSubview(webView, belowSubview: navBar)
 
         NSLayoutConstraint.activate([
-            webView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            webView.topAnchor.constraint(equalTo: tabStrip.bottomAnchor),
             webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
-        webViewBottomConstraint = webView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
-        webViewBottomConstraint?.isActive = true
 
         progressObservation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] webView, _ in
             DispatchQueue.main.async {
@@ -119,144 +144,47 @@ final class MainWebViewController: UIViewController {
         }
     }
 
-    private func buildToolbar() {
-        toolbar.backgroundColor = Theme.card
-        toolbar.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(toolbar)
-
-        let separator = UIView()
-        separator.backgroundColor = Theme.separator
-        separator.translatesAutoresizingMaskIntoConstraints = false
-        toolbar.addSubview(separator)
-
-        backButton = makeToolbarButton(symbol: "chevron.backward", action: #selector(didTapBack))
-        forwardButton = makeToolbarButton(symbol: "chevron.forward", action: #selector(didTapForward))
-        homeButton = makeToolbarButton(symbol: "house", action: #selector(didTapHome))
-        zoomButton = makeToolbarButton(symbol: "textformat.size", action: #selector(didTapZoom))
-        moreButton = makeToolbarButton(symbol: "ellipsis.circle", action: #selector(didTapMore))
-
-        let stack = UIStackView(arrangedSubviews: [backButton, forwardButton, homeButton, zoomButton, moreButton])
-        stack.axis = .horizontal
-        stack.distribution = .fillEqually
-        stack.alignment = .center
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        toolbar.addSubview(stack)
-
-        NSLayoutConstraint.activate([
-            toolbar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            toolbar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            toolbar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
-            toolbar.heightAnchor.constraint(equalToConstant: 46),
-
-            separator.topAnchor.constraint(equalTo: toolbar.topAnchor),
-            separator.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor),
-            separator.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor),
-            separator.heightAnchor.constraint(equalToConstant: 0.5),
-
-            stack.topAnchor.constraint(equalTo: toolbar.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor, constant: 8),
-            stack.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor, constant: -8),
-            stack.bottomAnchor.constraint(equalTo: toolbar.bottomAnchor),
-        ])
-
-        // WebView 底部让出工具栏
-        webViewBottomConstraint?.isActive = false
-        webViewBottomConstraint = webView.bottomAnchor.constraint(equalTo: toolbar.topAnchor)
-        webViewBottomConstraint?.isActive = true
-
-        let dot = UIView()
-        dot.backgroundColor = Theme.danger
-        dot.isHidden = true
-        moreButton.addSubview(dot)
-        badgeDot = dot
-        moreButton.clipsToBounds = false
-
-        updateNavigationButtons()
-    }
-
-    private func makeToolbarButton(symbol: String, action: Selector) -> UIButton {
-        let button = UIButton(type: .system)
-        button.setImage(UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)), for: .normal)
-        button.tintColor = Theme.secondaryText
-        button.addTarget(self, action: action, for: .touchUpInside)
-        return button
-    }
-
-    private func buildProgress() {
-        progressView.progressTintColor = Theme.brand
-        progressView.trackTintColor = .clear
-        progressView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(progressView)
-        NSLayoutConstraint.activate([
-            progressView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            progressView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            progressView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            progressView.heightAnchor.constraint(equalToConstant: 2),
-        ])
-    }
-
     private func buildErrorOverlay() {
         errorContainer.backgroundColor = Theme.background
         errorContainer.isHidden = true
         errorContainer.translatesAutoresizingMaskIntoConstraints = false
 
         errorLabel.font = .systemFont(ofSize: 14)
-        errorLabel.textColor = Theme.secondaryText
+        errorLabel.textColor = Theme.textSecondary
         errorLabel.numberOfLines = 0
         errorLabel.textAlignment = .center
 
         let retry = PrimaryButton()
-        retry.setTitle("重试", for: .normal)
+        retry.setTitle("重新加载", for: .normal)
         retry.addTarget(self, action: #selector(didTapRetry), for: .touchUpInside)
         retry.translatesAutoresizingMaskIntoConstraints = false
 
         let stack = UIStackView(arrangedSubviews: [errorLabel, retry])
         stack.axis = .vertical
-        stack.spacing = 18
+        stack.spacing = 20
+        stack.alignment = .center
         stack.translatesAutoresizingMaskIntoConstraints = false
         errorContainer.addSubview(stack)
-
         view.addSubview(errorContainer)
 
         NSLayoutConstraint.activate([
-            errorContainer.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            errorContainer.topAnchor.constraint(equalTo: tabStrip.bottomAnchor),
             errorContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             errorContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            errorContainer.bottomAnchor.constraint(equalTo: toolbar.topAnchor),
+            errorContainer.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
             stack.centerYAnchor.constraint(equalTo: errorContainer.centerYAnchor),
             stack.leadingAnchor.constraint(equalTo: errorContainer.leadingAnchor, constant: 32),
             stack.trailingAnchor.constraint(equalTo: errorContainer.trailingAnchor, constant: -32),
-            retry.widthAnchor.constraint(equalToConstant: 140),
+            retry.widthAnchor.constraint(equalToConstant: 160),
         ])
-        stack.alignment = .center
     }
 
     // MARK: - 导航
 
-    private func loadPortalHome() {
-        if let startURL {
-            load(url: startURL)
-            return
-        }
-        let url = baseURL.appendingPathComponent("/bsys/portal/\(sessionID)/switch")
-        load(url: url)
-    }
-
-    private func load(url: URL) {
+    private func loadPortal() {
         errorContainer.isHidden = true
-        webView.load(URLRequest(url: url))
-    }
-
-    private func currentPortalHomeURL() -> URL {
-        baseURL.appendingPathComponent("/bsys/portal/indexAction")
-    }
-
-    private func updateNavigationButtons() {
-        backButton.isEnabled = webView.canGoBack
-        forwardButton.isEnabled = webView.canGoForward
-        backButton.alpha = webView.canGoBack ? 1 : 0.35
-        forwardButton.alpha = webView.canGoForward ? 1 : 0.35
+        webView.load(URLRequest(url: startURL))
     }
 
     private func showError(_ message: String) {
@@ -273,76 +201,92 @@ final class MainWebViewController: UIViewController {
         badgeDot?.isHidden = count <= 0
     }
 
+    // MARK: - 原生 → 网页
+
+    private func callJS(_ script: String) {
+        webView.evaluateJavaScript(script) { _, error in
+            if error != nil {
+                // 页面切换瞬间可能还没注入好，静默重试一次
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    self.webView.evaluateJavaScript(script, completionHandler: nil)
+                }
+            }
+        }
+    }
+
+    private func requestMenus() {
+        webView.evaluateJavaScript("window.__oaNative ? window.__oaNative.menus() : null") { [weak self] result, _ in
+            guard let self, let json = result as? String, let data = json.data(using: .utf8) else { return }
+            guard let items = try? JSONDecoder().decode([OAMenuItem].self, from: data) else { return }
+            self.didRequestMenus = true
+            self.menuItems = items
+        }
+    }
+
+    private func openMenu(_ item: OAMenuItem) {
+        Haptics.tap()
+        let escaped = item.id.replacingOccurrences(of: "'", with: "\\'")
+        callJS("window.__oaNative && window.__oaNative.openMenu('\(escaped)')")
+    }
+
     // MARK: - 动作
 
-    @objc private func didTapBack() {
-        if webView.canGoBack { webView.goBack() }
+    @objc private func didTapMenu() {
+        Haptics.tap()
+        let drawer = DrawerViewController(userName: userName)
+        drawer.update(items: menuItems)
+        drawer.onSelect = { [weak self] item in
+            self?.openMenu(item)
+        }
+        drawer.onOpenSettings = { [weak self] in
+            self?.presentSettings()
+        }
+        drawer.onLogout = { [weak self] in
+            self?.didTapLogout()
+        }
+        if menuItems.isEmpty {
+            requestMenus()
+            webView.evaluateJavaScript("window.__oaNative ? window.__oaNative.menus() : null") { [weak drawer] result, _ in
+                guard let drawer, let json = result as? String, let data = json.data(using: .utf8),
+                      let items = try? JSONDecoder().decode([OAMenuItem].self, from: data) else { return }
+                drawer.update(items: items)
+            }
+        }
+        drawer.present(from: self)
     }
 
-    @objc private func didTapForward() {
-        if webView.canGoForward { webView.goForward() }
-    }
-
-    @objc private func didTapHome() {
-        load(url: currentPortalHomeURL())
+    @objc private func didTapRefresh() {
+        Haptics.tap()
+        callJS("""
+        (function(){ var f = document.querySelector('#tab-content iframe');
+          if (f && f.contentWindow) { f.contentWindow.location.reload(); return true; }
+          location.reload(); return false; })()
+        """)
     }
 
     @objc private func didTapRetry() {
-        loadPortalHome()
-    }
-
-    @objc private func didPullToRefresh() {
-        webView.reload()
-        refreshControl.endRefreshing()
-    }
-
-    @objc private func didTapZoom() {
-        let options: [(String, Double)] = [
-            ("缩小到 70%", 0.7),
-            ("缩小到 85%", 0.85),
-            ("标准 100%", 1.0),
-            ("放大到 115%", 1.15),
-            ("放大到 130%", 1.30),
-        ]
-        let sheet = UIAlertController(title: "页面缩放", message: nil, preferredStyle: .actionSheet)
-        for option in options {
-            sheet.addAction(UIAlertAction(title: option.0, style: .default) { [weak self] _ in
-                self?.applyZoom(option.1)
-            })
-        }
-        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
-        presentSheet(sheet)
-    }
-
-    private func applyZoom(_ value: Double) {
-        webView.pageZoom = CGFloat(value)
-        AppSettings.shared.pageZoom = value
+        loadPortal()
     }
 
     @objc private func didTapMore() {
         let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "刷新当前页面", style: .default) { [weak self] _ in
+            self?.didTapRefresh()
+        })
         sheet.addAction(UIAlertAction(title: "代理 / 服务器设置", style: .default) { [weak self] _ in
             self?.presentSettings()
         })
-        sheet.addAction(UIAlertAction(title: "重新载入", style: .default) { [weak self] _ in
-            self?.webView.reload()
-        })
         sheet.addAction(UIAlertAction(title: "在浏览器中打开", style: .default) { [weak self] _ in
             guard let self else { return }
-            let target = self.webView.url ?? self.currentPortalHomeURL()
-            UIApplication.shared.open(target)
+            UIApplication.shared.open(self.webView.url ?? self.startURL)
         })
         sheet.addAction(UIAlertAction(title: "退出登录", style: .destructive) { [weak self] _ in
             self?.didTapLogout()
         })
         sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
-        presentSheet(sheet)
-    }
-
-    private func presentSheet(_ sheet: UIAlertController) {
         if let popover = sheet.popoverPresentationController {
-            popover.sourceView = moreButton
-            popover.sourceRect = moreButton.bounds
+            popover.sourceView = navBar.moreButton
+            popover.sourceRect = navBar.moreButton.bounds
         }
         present(sheet, animated: true)
     }
@@ -351,7 +295,7 @@ final class MainWebViewController: UIViewController {
         let controller = SettingsViewController()
         controller.onSaved = { [weak self] in
             guard let self else { return }
-            self.load(url: self.currentPortalHomeURL())
+            self.loadPortal()
         }
         let nav = UINavigationController(rootViewController: controller)
         present(nav, animated: true)
@@ -379,17 +323,81 @@ final class MainWebViewController: UIViewController {
     }
 }
 
+// MARK: - 网页 → 原生
+
 extension MainWebViewController: WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == MobileAdapter.messageHandlerName,
               let payload = message.body as? [String: Any],
               let type = payload["type"] as? String else { return }
 
-        if type == "badge", let count = payload["count"] as? Int {
-            setBadge(count)
+        switch type {
+        case "menus":
+            if let json = payload["payload"] as? String,
+               let data = json.data(using: .utf8),
+               let items = try? JSONDecoder().decode([OAMenuItem].self, from: data) {
+                menuItems = items
+            }
+        case "tabs":
+            if let json = payload["payload"] as? String,
+               let data = json.data(using: .utf8),
+               let raw = try? JSONDecoder().decode([RawTab].self, from: data) {
+                applyTabs(raw)
+            }
+        case "title":
+            if let title = payload["title"] as? String, !title.isEmpty {
+                navBar.title = title
+            }
+        case "badge":
+            if let count = payload["count"] as? Int {
+                setBadge(count)
+            }
+        case "user":
+            if let name = payload["name"] as? String {
+                userName = name
+            }
+        case "ready":
+            if !didRequestMenus {
+                requestMenus()
+            }
+        default:
+            break
         }
     }
+
+    private func applyTabs(_ raw: [RawTab]) {
+        tabs = raw.map { TabStripView.Tab(id: $0.id, title: $0.title, active: $0.active, closable: $0.closable) }
+        tabStrip.update(tabs: tabs)
+        tabStrip.isHidden = tabs.isEmpty
+        if let active = tabs.first(where: { $0.active }), !active.title.isEmpty {
+            navBar.title = active.title
+        }
+        badgeDot?.isHidden = true
+    }
 }
+
+struct RawTab: Codable {
+    let id: String
+    let title: String
+    let active: Bool
+    let closable: Bool
+}
+
+// MARK: - 标签条
+
+extension MainWebViewController: TabStripViewDelegate {
+    func tabStrip(_ strip: TabStripView, didSelect id: String) {
+        let escaped = id.replacingOccurrences(of: "'", with: "\\'")
+        callJS("window.__oaNative && window.__oaNative.showTab('\(escaped)')")
+    }
+
+    func tabStrip(_ strip: TabStripView, didClose id: String) {
+        let escaped = id.replacingOccurrences(of: "'", with: "\\'")
+        callJS("window.__oaNative && window.__oaNative.closeTab('\(escaped)')")
+    }
+}
+
+// MARK: - 导航代理
 
 extension MainWebViewController: WKNavigationDelegate {
     func webView(
@@ -397,14 +405,6 @@ extension MainWebViewController: WKNavigationDelegate {
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
-        if navigationAction.targetFrame == nil {
-            if let url = navigationAction.request.url {
-                webView.load(URLRequest(url: url))
-            }
-            decisionHandler(.cancel)
-            return
-        }
-
         if let url = navigationAction.request.url {
             if isLoginURL(url) {
                 decisionHandler(.cancel)
@@ -440,8 +440,9 @@ extension MainWebViewController: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        updateNavigationButtons()
-        refreshControl.endRefreshing()
+        if !didRequestMenus {
+            requestMenus()
+        }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -454,13 +455,12 @@ extension MainWebViewController: WKNavigationDelegate {
 
     private func handleNavigationError(_ error: Error) {
         let nsError = error as NSError
-        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return }
+        if nsError.domain == NSURLErrorDomain, nsError.code == NSURLErrorCancelled { return }
         showError("页面加载失败：\(error.localizedDescription)\n请检查代理设置或网络连接。")
     }
 
     private func isLoginURL(_ url: URL) -> Bool {
-        let path = url.path.lowercased()
-        return path.contains("login")
+        url.path.lowercased().contains("login")
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
@@ -471,6 +471,8 @@ extension MainWebViewController: WKNavigationDelegate {
         download.delegate = self
     }
 }
+
+// MARK: - 弹窗 / 上传
 
 extension MainWebViewController: WKUIDelegate {
     func webView(
@@ -525,6 +527,8 @@ extension MainWebViewController: WKUIDelegate {
     }
 }
 
+// MARK: - 附件下载
+
 extension MainWebViewController: WKDownloadDelegate {
     func download(
         _ download: WKDownload,
@@ -537,7 +541,7 @@ extension MainWebViewController: WKDownloadDelegate {
             completionHandler(nil)
             return
         }
-        let filename = suggestedFilename.isEmpty ? "download-\(arc4random())" : suggestedFilename
+        let filename = suggestedFilename.isEmpty ? "attachment-\(Int(Date().timeIntervalSince1970))" : suggestedFilename
         let destination = directory.appendingPathComponent(filename)
         downloadDestinations[ObjectIdentifier(download)] = destination
         completionHandler(destination)
@@ -545,21 +549,17 @@ extension MainWebViewController: WKDownloadDelegate {
 
     func downloadDidFinish(_ download: WKDownload) {
         guard let destination = downloadDestinations.removeValue(forKey: ObjectIdentifier(download)) else { return }
-        presentShareSheet(for: destination)
+        let activity = UIActivityViewController(activityItems: [destination], applicationActivities: nil)
+        if let popover = activity.popoverPresentationController {
+            popover.sourceView = navBar.moreButton
+            popover.sourceRect = navBar.moreButton.bounds
+        }
+        present(activity, animated: true)
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
         downloadDestinations.removeValue(forKey: ObjectIdentifier(download))
         showError("附件下载失败：\(error.localizedDescription)")
-    }
-
-    private func presentShareSheet(for url: URL) {
-        let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-        if let popover = activity.popoverPresentationController {
-            popover.sourceView = moreButton
-            popover.sourceRect = moreButton.bounds
-        }
-        present(activity, animated: true)
     }
 }
 
