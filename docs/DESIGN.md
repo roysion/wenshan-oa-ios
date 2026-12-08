@@ -128,10 +128,28 @@ UI 层 (UIKit, 全程序化布局)
 | 公文列表（上级/其他/会议/信息/内部/待审发文，分页） | ✅ 已实现 |
 | 公文详情（基本信息 / 意见 / 附件下载） | ✅ 已实现 |
 | 我的（账号 / 连接 / 网页兜底 / 退出） | ✅ 已实现 |
+| **收文管理 Tab**（来文登记 / 待阅 / 已阅 / 领导批示提醒等 17 个原生列表） | ✅ 已实现 |
 | 待办审批流、批阅提交（写） | ⏳ P2 |
 | 会务 / 日程 / 周通报 / 通讯录 | ⏳ P3 |
 
 > 正文（WPS/OFD 文档）目前通过附件下载后原生预览；如需在详情页内直接渲染正文，需要再定位正文文件 ID 的取法。
+
+### 收文管理接口对照（均实测可用）
+
+| 列表 | 接口 | 关键参数 |
+|---|---|---|
+| 各单位来文 | `/doc/recvDoc/queryUnitSend` | where={}&keywords= |
+| 已登记来文 | `/doc/recvDoc/queryRegisteredRecv` | where={"orgCode":当前机构ID,"state":"yes"}&isGd=yes |
+| 历史已登记来文 | `/doc/recvDoc/history/queryRegisteredRecv` | year=≤2023 & yearStr |
+| 删除收文 | `/doc/recvDoc/queryDelDoc` | start/end 本年 |
+| 提醒 | `/doc/recvDoc/queryRemindDoc` | - |
+| 待阅（上级/其他/会议/信息） | `/doc/recvDoc/queryWaitRecv` | fenlei=1/2/4/3 |
+| 已阅（上级/其他/会议/信息） | `/doc/recvDoc/queryReadedRecv` | fenlei=1/2/4/3 |
+| 待阅/已阅内部来文 | `queryInnerWaitRecv` / `queryInnerReadedRecv` | - |
+| 领导批示提醒 | `/doc/recvDoc/leanderDoYes` | where={} |
+| 重点关注列表 | `/OA/.../myStarList/common/data/query/lst` | 低代码私有接口，直连返回“服务异常”，暂用网页兜底 |
+
+> 用户上下文（`currentOgnID` / `currentPersonID` / 姓名）从登录后首个 `/bsys/portal/indexAction` 页面内联的 `as.context` 解析并缓存，供上面带机构/人员参数的接口使用。
 
 ## 8. 验收标准（P1）
 
