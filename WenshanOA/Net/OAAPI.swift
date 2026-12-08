@@ -195,8 +195,13 @@ final class OAAPI {
         return rawRows.compactMap { row in
             guard let id = (row["id"] as? String) ?? (row["ID"] as? String), !id.isEmpty else { return nil }
             let title = (row["title"] as? String) ?? (row["docTitle"] as? String) ?? "（无标题）"
-            let date = OADocDetail.date(from: row["recvDate"] ?? row["sendDate"] ?? row["creatTime"])
-            let sender = (row["createrName"] as? String) ?? (row["send_Dept"] as? String)
+            let dateValue = row["recvDate"] ?? row["sendDate"] ?? row["srecvDate"]
+                ?? row["recv_Date"] ?? row["send_Date"] ?? row["finishDate"] ?? row["creatTime"]
+            let date = OADocDetail.date(from: dateValue)
+            let sender = (row["createrName"] as? String)
+                ?? (row["sendDept"] as? String)
+                ?? (row["send_Dept"] as? String)
+                ?? (row["creater"] as? String)
             let attach = Int((row["attachCount"] as? String) ?? (row["attachcount"] as? String) ?? "0") ?? 0
             return OADocItem(
                 id: id,
