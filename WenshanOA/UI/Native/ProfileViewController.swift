@@ -50,6 +50,15 @@ final class ProfileViewController: UIViewController {
         tableView.pinToEdges(of: view)
     }
 
+    private func profileName() -> String {
+        let context = OASession.shared.context
+        if !context.userName.isEmpty {
+            let org = context.orgName.isEmpty ? "" : " · " + context.orgName
+            return context.userName + org
+        }
+        return AppSettings.shared.username.isEmpty ? "—" : AppSettings.shared.username
+    }
+
     private func rebuildSections() {
         let settings = AppSettings.shared
         let proxyState = ProxyManager.shared.state.displayText
@@ -58,7 +67,7 @@ final class ProfileViewController: UIViewController {
             (
                 "账号",
                 [
-                    Row(title: "登录账号", detail: settings.username.isEmpty ? "—" : settings.username, symbol: "person.crop.circle", action: {}),
+                    Row(title: "当前用户", detail: profileName(), symbol: "person.crop.circle", action: {}),
                     Row(title: "OA 服务器", detail: settings.server.authority, symbol: "server.rack", action: {}),
                     Row(title: "机构码", detail: settings.server.unitCode, symbol: "building.2", action: {}),
                 ]

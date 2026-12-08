@@ -6,6 +6,7 @@ final class AppTabBarController: UITabBarController {
 
     init(baseURL: URL) {
         self.api = OAAPI(baseURL: baseURL)
+        OASession.shared.configure(baseURL: baseURL)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -26,11 +27,11 @@ final class AppTabBarController: UITabBarController {
             selectedImage: UIImage(systemName: "house.fill")
         )
 
-        let documents = DocListViewController(api: api, category: .shangji)
-        documents.tabBarItem = UITabBarItem(
-            title: "公文",
-            image: UIImage(systemName: "doc.text"),
-            selectedImage: UIImage(systemName: "doc.text.fill")
+        let receive = ReceiveDocMenuViewController()
+        receive.tabBarItem = UITabBarItem(
+            title: "收文管理",
+            image: UIImage(systemName: "tray.full"),
+            selectedImage: UIImage(systemName: "tray.full.fill")
         )
 
         let profile = ProfileViewController(api: api)
@@ -42,9 +43,14 @@ final class AppTabBarController: UITabBarController {
 
         viewControllers = [
             UINavigationController(rootViewController: home),
-            UINavigationController(rootViewController: documents),
+            UINavigationController(rootViewController: receive),
             UINavigationController(rootViewController: profile),
         ]
         tabBar.tintColor = Theme.brand
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        OASession.shared.loadContextIfNeeded()
     }
 }

@@ -2,8 +2,7 @@ import UIKit
 
 /// 公文列表（待阅上级 / 其他 / 会议 / 信息 / 内部 / 待审发文）
 final class DocListViewController: UIViewController {
-    let api: OAAPI
-    let category: OADocCategory
+    let source: OAListSource
 
     private var items: [OADocItem] = []
     private var page = 1
@@ -17,11 +16,10 @@ final class DocListViewController: UIViewController {
     private let emptyLabel = UILabel()
     private let spinner = UIActivityIndicatorView(style: .medium)
 
-    init(api: OAAPI, category: OADocCategory) {
-        self.api = api
-        self.category = category
+    init(source: OAListSource) {
+        self.source = source
         super.init(nibName: nil, bundle: nil)
-        title = category.title
+        title = source.title
     }
 
     required init?(coder: NSCoder) {
@@ -31,7 +29,7 @@ final class DocListViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = Theme.background
-        title = category.title
+        title = source.title
         navigationController?.navigationBar.prefersLargeTitles = true
         buildTable()
         buildEmptyState()
@@ -106,14 +104,20 @@ final class DocListViewController: UIViewController {
         isLoading = true
         page = 1
         hasMore = true
-        let current = category
+        let current = source
+        let context = OASession.shared.context
+        guard let api = OASession.shared.api else {
+            isLoading = false
+            refreshControl.endRefreshing()
+            return
+        }
         Task {
             defer {
                 isLoading = false
                 refreshControl.endRefreshing()
             }
             do {
-                let fetched = try await api.fetchDocuments(category: current, page: 1, rows: 20)
+                let fetched = try await api.fetchDocuments(source: current, page: 1, rows: 20, context: context)
                 items = fetched
                 lastLoadFailed = false
                 hasMore = fetched.count >= 20
@@ -131,15 +135,21 @@ final class DocListViewController: UIViewController {
         isLoading = true
         page += 1
         spinner.startAnimating()
-        let current = category
+        let current = source
         let nextPage = page
+        let context = OASession.shared.context
+        guard let api = OASession.shared.api else {
+            isLoading = false
+            spinner.stopAnimating()
+            return
+        }
         Task {
             defer {
                 isLoading = false
                 spinner.stopAnimating()
             }
             do {
-                let fetched = try await api.fetchDocuments(category: current, page: nextPage, rows: 20)
+                let fetched = try await api.fetchDocuments(source: current, page: nextPage, rows: 20, context: context)
                 if fetched.isEmpty {
                     hasMore = false
                 } else {
@@ -177,6 +187,7 @@ extension DocListViewController: UITableViewDataSource, UITableViewDelegate {
         tableView.deselectRow(at: indexPath, animated: true)
         Haptics.tap()
         let item = items[indexPath.row]
+        guard let api = OASession.shared.api else { return }
         let detail = DocDetailViewController(api: api, item: item)
         navigationController?.pushViewController(detail, animated: true)
     }

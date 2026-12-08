@@ -131,31 +131,52 @@ final class OAAPI {
 
     // MARK: 列表
 
-    func fetchDocuments(category: OADocCategory, page: Int = 1, rows: Int = 20) async throws -> [OADocItem] {
-        let path: String
-        let form: String
-        switch category {
-        case .shangji:
-            path = "/doc/recvDoc/queryWaitRecv"
-            form = "fenlei=1&page=\(page - 1)&rows=\(rows)&type=isDb"
-        case .qita:
-            path = "/doc/recvDoc/queryWaitRecv"
-            form = "fenlei=2&page=\(page - 1)&rows=\(rows)&type=isDb"
-        case .huiyi:
-            path = "/doc/recvDoc/queryWaitRecv"
-            form = "fenlei=4&page=\(page - 1)&rows=\(rows)&type=isDb"
-        case .xinxi:
-            path = "/doc/recvDoc/queryWaitRecv"
-            form = "fenlei=3&page=\(page - 1)&rows=\(rows)&type=isDb"
-        case .neibu:
-            path = "/doc/recvDoc/queryInnerWaitRecv"
-            form = "fenlei=&page=\(page - 1)&rows=\(rows)&type=isDb"
-        case .shenpi:
-            path = "/doc/sendDoc/queryWaitAuditDoc"
-            form = "page=\(page - 1)&rows=\(rows)"
-        }
-        let json = try await post(path: path, form: form)
+    func fetchDocuments(source: OAListSource, page: Int = 1, rows: Int = 20, context: OAContext) async throws -> [OADocItem] {
+        let request = source.request(page: page, rows: rows, context: context)
+        let json = try await post(path: request.path, form: request.form)
         return parseDocumentList(json)
+    }
+
+    /// 门户首页按分类取前 N 条
+    func fetchDocuments(category: OADocCategory, page: Int = 1, rows: Int = 5, context: OAContext = OAContext()) async throws -> [OADocItem] {
+        let source: OAListSource
+        switch category {
+        case .shangji: source = .waitRecv(fenlei: "1")
+        case .qita: source = .waitRecv(fenlei: "2")
+        case .huiyi: source = .waitRecv(fenlei: "4")
+        case .xinxi: source = .waitRecv(fenlei: "3")
+        case .neibu: source = .innerWait
+        case .shenpi: source = .waitAuditDoc
+        }
+        return try await fetchDocuments(source: source, page: page, rows: rows, context: context)
+    }
+
+    /// 从门户首页 HTML 里解析 as.context（登录后调用一次）
+    func fetchContext() async throws -> OAContext {
+        let url = baseURL.appendingPathComponent("/bsys/portal/indexAction")
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 20
+        let (data, _) = try await session.data(for: request)
+        guard let html = String(data: data, encoding: .utf8),
+              let range = html.range(of: "as.context = ") else {
+            throw OAAPIError.decode("未找到用户上下文")
+        }
+        let tail = html[range.upperBound...]
+        guard let end = tail.firstIndex(of: ";") else {
+            throw OAAPIError.decode("上下文格式异常")
+        }
+        let jsonText = String(tail[tail.startIndex..<end])
+        guard let jsonData = jsonText.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] else {
+            throw OAAPIError.decode("上下文解析失败")
+        }
+        var context = OAContext()
+        context.personID = (dict["currentPersonID"] as? String) ?? ""
+        context.ognID = (dict["currentOgnID"] as? String) ?? ""
+        context.personCode = (dict["currentPersonCode"] as? String) ?? ""
+        context.userName = (dict["currentPersonName"] as? String) ?? (dict["username"] as? String) ?? ""
+        context.orgName = (dict["currentOrgFullName"] as? String) ?? (dict["currentOgnName"] as? String) ?? ""
+        return context
     }
 
     private func parseDocumentList(_ json: [String: Any]) -> [OADocItem] {
@@ -265,5 +286,95 @@ final class OAAPI {
             throw OAAPIError.server(message)
         }
         return json
+    }
+}
+
+
+// MARK: - 用户上下文（登录后从门户首页内联的 as.context 解析）
+
+struct OAContext: Codable {
+    var personID: String = ""
+    var ognID: String = ""
+    var personCode: String = ""
+    var userName: String = ""
+    var orgName: String = ""
+}
+
+// MARK: - 收文管理的各个列表来源
+
+enum OAListSource: Hashable {
+    case waitRecv(fenlei: String)
+    case readedRecv(fenlei: String)
+    case innerWait
+    case innerReaded
+    case unitSend
+    case registeredRecv
+    case deletedRecv
+    case historyRegistered(year: String)
+    case remindDoc
+    case leaderRemind
+    case waitAuditDoc
+
+    var title: String {
+        switch self {
+        case .waitRecv(let f): return "待阅" + OAListSource.fenleiName(f)
+        case .readedRecv(let f): return "已阅" + OAListSource.fenleiName(f)
+        case .innerWait: return "待阅内部来文"
+        case .innerReaded: return "已阅内部来文"
+        case .unitSend: return "各单位来文"
+        case .registeredRecv: return "已登记来文"
+        case .deletedRecv: return "删除收文"
+        case .historyRegistered(let year): return "历史已登记（\(year)年）"
+        case .remindDoc: return "提醒"
+        case .leaderRemind: return "领导批示提醒"
+        case .waitAuditDoc: return "待审发文"
+        }
+    }
+
+    private static func fenleiName(_ fenlei: String) -> String {
+        switch fenlei {
+        case "1": return "上级来文"
+        case "2": return "其他来文"
+        case "4": return "会议通知"
+        case "3": return "信息"
+        default: return "公文"
+        }
+    }
+
+    func request(page: Int, rows: Int, context: OAContext) -> (path: String, form: String) {
+        let paging = "totalCount=-1&page=\(page)&rows=\(rows)&foreignCondition={}"
+        switch self {
+        case .waitRecv(let fenlei):
+            return ("/doc/recvDoc/queryWaitRecv", "fenlei=\(fenlei)&page=\(page - 1)&rows=\(rows)&type=isDb")
+        case .readedRecv(let fenlei):
+            return ("/doc/recvDoc/queryReadedRecv", "fenlei=\(fenlei)&page=\(page - 1)&rows=\(rows)&type=isDb")
+        case .innerWait:
+            return ("/doc/recvDoc/queryInnerWaitRecv", "fenlei=&page=\(page - 1)&rows=\(rows)&type=isDb")
+        case .innerReaded:
+            return ("/doc/recvDoc/queryInnerReadedRecv", "fenlei=&page=\(page - 1)&rows=\(rows)&type=isDb")
+        case .unitSend:
+            return ("/doc/recvDoc/queryUnitSend", "where={}&keywords=&\(paging)")
+        case .registeredRecv:
+            let whereJSON = "{\"orgCode\":\"\(context.ognID)\",\"state\":\"yes\"}"
+            return ("/doc/recvDoc/queryRegisteredRecv", "isGd=yes&keywords=&where=" + OAListSource.percentEncode(whereJSON) + "&" + paging)
+        case .deletedRecv:
+            let year = Calendar.current.component(.year, from: Date())
+            return ("/doc/recvDoc/queryDelDoc", "where=%7B%7D&keywords=&start=\(year)-01-01&end=\(year)-12-31&" + paging)
+        case .historyRegistered(let year):
+            let whereJSON = "{\"orgCode\":\"\(context.ognID)\",\"state\":\"yes\",\"yearStr\":\"\(year)\"}"
+            return ("/doc/recvDoc/history/queryRegisteredRecv", "year=\(year)&isGd=yes&keywords=&where=" + OAListSource.percentEncode(whereJSON) + "&" + paging)
+        case .remindDoc:
+            return ("/doc/recvDoc/queryRemindDoc", "page=\(page - 1)&rows=\(rows)")
+        case .leaderRemind:
+            return ("/doc/recvDoc/leanderDoYes", "where=%7B%7D&keywords=&startTime=&endTime=&" + paging)
+        case .waitAuditDoc:
+            return ("/doc/sendDoc/queryWaitAuditDoc", "page=\(page - 1)&rows=\(rows)")
+        }
+    }
+
+    static func percentEncode(_ value: String) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
     }
 }

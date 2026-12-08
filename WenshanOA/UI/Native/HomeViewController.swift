@@ -29,7 +29,16 @@ final class HomeViewController: UIViewController {
         navigationController?.navigationBar.prefersLargeTitles = true
         navigationItem.largeTitleDisplayMode = .always
         buildUI()
+        OASession.shared.loadContextIfNeeded()
         load()
+        NotificationCenter.default.addObserver(
+            forName: .oaContextLoaded,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.updateGreetingName()
+            self?.load()
+        }
     }
 
     private func buildUI() {
@@ -63,7 +72,7 @@ final class HomeViewController: UIViewController {
             let card = CategoryCardView(category: category)
             card.onMore = { [weak self] in
                 guard let self else { return }
-                let list = DocListViewController(api: self.api, category: category)
+                let list = DocListViewController(source: HomeViewController.source(for: category))
                 self.navigationController?.pushViewController(list, animated: true)
             }
             card.onSelect = { [weak self] item in
@@ -73,6 +82,26 @@ final class HomeViewController: UIViewController {
             }
             cards.append(card)
             stack.addArrangedSubview(card)
+        }
+    }
+
+    static func source(for category: OADocCategory) -> OAListSource {
+        switch category {
+        case .shangji: return .waitRecv(fenlei: "1")
+        case .qita: return .waitRecv(fenlei: "2")
+        case .huiyi: return .waitRecv(fenlei: "4")
+        case .xinxi: return .waitRecv(fenlei: "3")
+        case .neibu: return .innerWait
+        case .shenpi: return .waitAuditDoc
+        }
+    }
+
+    private func updateGreetingName() {
+        let name = OASession.shared.context.userName
+        if !name.isEmpty {
+            subLabel.text = (subLabel.text ?? "").components(separatedBy: " · ").first.map { $0 + " · " + name }
+                ?? "文山州教育体育局 · " + name
+            avatarLabel.text = String(name.prefix(1))
         }
     }
 
@@ -129,12 +158,13 @@ final class HomeViewController: UIViewController {
         cards.forEach { $0.setLoading() }
         let api = self.api
         Task {
+            let context = OASession.shared.context
             var results: [OADocCategory: Result<[OADocItem], Error>] = [:]
             await withTaskGroup(of: (OADocCategory, Result<[OADocItem], Error>).self) { group in
                 for category in OADocCategory.allCases {
                     group.addTask {
                         do {
-                            let items = try await api.fetchDocuments(category: category, page: 1, rows: 5)
+                            let items = try await api.fetchDocuments(category: category, page: 1, rows: 5, context: context)
                             return (category, .success(items))
                         } catch {
                             return (category, .failure(error))
