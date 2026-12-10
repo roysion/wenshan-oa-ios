@@ -379,8 +379,8 @@ final class LoginViewController: UIViewController {
             }
 
             if AppSettings.shared.autoUnitCode,
-               let code = try? await client.fetchUnitCode(),
-               let detected = code, !detected.isEmpty {
+               let detected = try? await client.fetchUnitCode(),
+               !detected.isEmpty {
                 detectedUnitCode = detected
                 AppSettings.shared.server.unitCode = detected
                 refreshServerLabel()
@@ -493,9 +493,9 @@ final class LoginViewController: UIViewController {
                 var unitCode = AppSettings.shared.server.unitCode
                 if AppSettings.shared.autoUnitCode,
                    let detected = try? await client.fetchUnitCode(),
-                   let code = detected, !code.isEmpty {
-                    unitCode = code
-                    AppSettings.shared.server.unitCode = code
+                   !detected.isEmpty {
+                    unitCode = detected
+                    AppSettings.shared.server.unitCode = detected
                 }
                 let sessionID = try await client.login(
                     username: username,
