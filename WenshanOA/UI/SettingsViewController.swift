@@ -31,6 +31,10 @@ final class SettingsViewController: UIViewController {
     private let sshKeySwitch = UISwitch()
     private let sshKeyTextView = UITextView()
 
+    private let autoUnitSwitch = UISwitch()
+    private let autoUnitLabel = UILabel()
+    private let unitCodeHint = UILabel()
+    private let unitCodeFieldContainer = UIStackView()
     private let statusLabel = UILabel()
     private let testButton = SecondaryButton()
     private let saveButton = PrimaryButton()
@@ -78,7 +82,7 @@ final class SettingsViewController: UIViewController {
         stack.addArrangedSubview(sectionTitle("OA 服务器"))
         stack.addArrangedSubview(fieldRow(title: "服务器地址", field: hostField, placeholder: "59.216.223.139", keyboard: .URL))
         stack.addArrangedSubview(fieldRow(title: "端口", field: portField, placeholder: "7063", keyboard: .numberPad))
-        stack.addArrangedSubview(fieldRow(title: "机构码", field: unitCodeField, placeholder: "wszjyjoa", keyboard: .default))
+        buildUnitCodeSection()
 
         stack.setCustomSpacing(24, after: stack.arrangedSubviews.last!)
         stack.addArrangedSubview(sectionTitle("内网访问方式"))
@@ -112,6 +116,38 @@ final class SettingsViewController: UIViewController {
 
         stack.addArrangedSubview(testButton)
         stack.addArrangedSubview(saveButton)
+    }
+
+    private func buildUnitCodeSection() {
+        autoUnitSwitch.onTintColor = Theme.brand
+        autoUnitSwitch.isOn = AppSettings.shared.autoUnitCode
+        autoUnitSwitch.addTarget(self, action: #selector(toggleAutoUnit), for: .valueChanged)
+
+        autoUnitLabel.text = "自动获取机构码"
+        autoUnitLabel.font = .systemFont(ofSize: 15)
+        autoUnitLabel.textColor = Theme.text
+
+        let row = UIStackView(arrangedSubviews: [autoUnitLabel, UIView(), autoUnitSwitch])
+        row.axis = .horizontal
+        row.alignment = .center
+        stack.addArrangedSubview(row)
+
+        unitCodeHint.text = "登录时会从该服务器的登录页自动识别机构码，换单位部署也能直接登录。"
+        unitCodeHint.font = .systemFont(ofSize: 12)
+        unitCodeHint.textColor = Theme.textSecondary
+        unitCodeHint.numberOfLines = 0
+        stack.addArrangedSubview(unitCodeHint)
+
+        unitCodeFieldContainer.axis = .vertical
+        unitCodeFieldContainer.spacing = 6
+        stack.addArrangedSubview(unitCodeFieldContainer)
+        unitCodeFieldContainer.addArrangedSubview(fieldRow(title: "手动填写机构码", field: unitCodeField, placeholder: "例如 wszjyjoa", keyboard: .default))
+        unitCodeFieldContainer.isHidden = AppSettings.shared.autoUnitCode
+    }
+
+    @objc private func toggleAutoUnit() {
+        AppSettings.shared.autoUnitCode = autoUnitSwitch.isOn
+        unitCodeFieldContainer.isHidden = autoUnitSwitch.isOn
     }
 
     private func sectionTitle(_ text: String) -> UILabel {
@@ -273,16 +309,17 @@ final class SettingsViewController: UIViewController {
             showAlert(title: "配置不完整", message: "OA 服务器端口无效")
             return nil
         }
+        let autoUnit = autoUnitSwitch.isOn
         let unitCode = (unitCodeField.text ?? "").trimmingCharacters(in: .whitespaces)
-        guard !unitCode.isEmpty else {
-            showAlert(title: "配置不完整", message: "请填写机构码")
+        if !autoUnit && unitCode.isEmpty {
+            showAlert(title: "配置不完整", message: "请填写机构码，或打开「自动获取机构码」")
             return nil
         }
 
         var server = OAServerConfig()
         server.host = host
         server.port = port
-        server.unitCode = unitCode
+        server.unitCode = autoUnit ? (unitCode.isEmpty ? AppSettings.shared.server.unitCode : unitCode) : unitCode
 
         var config = ProxyConfig()
         config.mode = selectedMode

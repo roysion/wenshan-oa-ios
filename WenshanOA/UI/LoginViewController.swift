@@ -21,6 +21,8 @@ final class LoginViewController: UIViewController {
     private let captchaButton = UIButton(type: .custom)
     private let captchaRow = UIStackView()
 
+    private var serverButton: SecondaryButton?
+    private var detectedUnitCode: String = ""
     private let rememberSwitch = UISwitch()
     private let rememberLabel = UILabel()
     private let biometricButton = SecondaryButton()
@@ -244,9 +246,10 @@ final class LoginViewController: UIViewController {
         biometricButton.isHidden = true
 
         let serverButton = SecondaryButton()
-        serverButton.setTitle("服务器：\(AppSettings.shared.server.authority)", for: .normal)
         serverButton.titleLabel?.font = .systemFont(ofSize: 13)
         serverButton.addTarget(self, action: #selector(didTapSettings), for: .touchUpInside)
+        self.serverButton = serverButton
+        refreshServerLabel()
 
         contentStack.addArrangedSubview(loginButton)
         contentStack.addArrangedSubview(biometricButton)
@@ -316,6 +319,13 @@ final class LoginViewController: UIViewController {
         keyboardObservers.append(keyboardHide)
     }
 
+    private func refreshServerLabel() {
+        let server = AppSettings.shared.server
+        let code = detectedUnitCode.isEmpty ? server.unitCode : detectedUnitCode
+        let suffix = code.isEmpty ? "" : " · 机构码 \(code)"
+        serverButton?.setTitle("服务器：\(server.authority)\(suffix)", for: .normal)
+    }
+
     private func refreshProxyStatus() {
         let state = ProxyManager.shared.state
         proxyStatusLabel.text = state.displayText
@@ -368,6 +378,13 @@ final class LoginViewController: UIViewController {
                 showMessage("上次的登录已过期，请重新登录")
             }
 
+            if AppSettings.shared.autoUnitCode,
+               let code = try? await client.fetchUnitCode(),
+               let detected = code, !detected.isEmpty {
+                detectedUnitCode = detected
+                AppSettings.shared.server.unitCode = detected
+                refreshServerLabel()
+            }
             let settings = try await client.fetchSettings()
             needsCaptcha = settings.needsCaptcha
             captchaRow.isHidden = !needsCaptcha
@@ -473,11 +490,18 @@ final class LoginViewController: UIViewController {
         Task {
             defer { setBusy(false) }
             do {
+                var unitCode = AppSettings.shared.server.unitCode
+                if AppSettings.shared.autoUnitCode,
+                   let detected = try? await client.fetchUnitCode(),
+                   let code = detected, !code.isEmpty {
+                    unitCode = code
+                    AppSettings.shared.server.unitCode = code
+                }
                 let sessionID = try await client.login(
                     username: username,
                     password: password,
                     captcha: captcha,
-                    unitCode: AppSettings.shared.server.unitCode
+                    unitCode: unitCode
                 )
                 let settings = AppSettings.shared
                 settings.username = username

@@ -103,6 +103,7 @@ final class AppSettings {
         static let pageZoom = "oa.pageZoom"
         static let autoFillBiometrics = "oa.biometrics"
         static let hasSession = "oa.hasSession"
+        static let autoUnitCode = "oa.autoUnitCode"
     }
 
     private let defaults = UserDefaults.standard
@@ -127,6 +128,15 @@ final class AppSettings {
     /// 是否允许 Face ID 解锁已保存的账号密码
     var biometricsEnabled: Bool {
         didSet { defaults.set(biometricsEnabled, forKey: Keys.autoFillBiometrics) }
+    }
+
+    /// 是否自动从登录页识别机构码（默认开）
+    var autoUnitCode: Bool {
+        get {
+            if defaults.object(forKey: Keys.autoUnitCode) == nil { return true }
+            return defaults.bool(forKey: Keys.autoUnitCode)
+        }
+        set { defaults.set(newValue, forKey: Keys.autoUnitCode) }
     }
 
     /// 上次是否成功登录过（用于冷启动免登录，进入后若会话失效会自动退回登录页）

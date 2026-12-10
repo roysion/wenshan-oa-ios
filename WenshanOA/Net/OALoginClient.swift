@@ -130,6 +130,43 @@ final class OALoginClient {
         return sessionID
     }
 
+    /// 从部署的登录页里自动识别机构码（unitCode）。
+    /// 不同单位部署的登录页地址不同，这里走 `/bsys/` 让服务端 302 到本部署的登录页。
+    func fetchUnitCode() async throws -> String? {
+        let candidates = ["/bsys/", "/bsys/portal/login-jyj.html", "/bsys/portal/login.html"]
+        for path in candidates {
+            var request = URLRequest(url: baseURL.appendingPathComponent(path))
+            request.timeoutInterval = 20
+            request.setValue(
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 WenshanOA",
+                forHTTPHeaderField: "User-Agent"
+            )
+            guard let (data, _) = try? await session.data(for: request),
+                  let html = String(data: data, encoding: .utf8) else { continue }
+            if let code = Self.parseUnitCode(from: html) {
+                return code
+            }
+        }
+        return nil
+    }
+
+    static func parseUnitCode(from html: String) -> String? {
+        let patterns = [
+            "id=[\"']unitCode[\"'][^>]*>\\s*([A-Za-z0-9_-]{2,64})\\s*<",
+            "unitCode[\"']?\\s*[:=]\\s*[\"']([A-Za-z0-9_-]{2,64})[\"']",
+        ]
+        for pattern in patterns {
+            if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+               let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
+               match.numberOfRanges > 1,
+               let range = Range(match.range(at: 1), in: html) {
+                let value = String(html[range]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !value.isEmpty { return value }
+            }
+        }
+        return nil
+    }
+
     /// 登录后访问 /switch 页，让服务端把 _as_bsessionid 写入 Cookie（原生接口复用该会话）
     func establishSession(bsessionID: String) async throws {
         var request = URLRequest(url: switchURL(sessionID: bsessionID))
