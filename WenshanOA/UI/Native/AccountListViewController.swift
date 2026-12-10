@@ -33,11 +33,9 @@ final class AccountListViewController: UIViewController {
 
     @objc private func didTapAdd() {
         AccountStore.shared.archiveCurrentCookiesIfPossible()
-        AppSettings.shared.hasSession = false
-        HTTPCookieStorage.shared.removeCookies(since: .distantPast)
-        dismiss(animated: true) {
-            RootCoordinator.shared.showLogin(message: "请登录另一个账号")
-        }
+        let add = AddAccountViewController()
+        let nav = UINavigationController(rootViewController: add)
+        present(nav, animated: true)
     }
 
     private func switchAccount(_ account: OAAccount) {
