@@ -133,6 +133,29 @@ final class AccountStore {
         accounts.first { $0.id == id }
     }
 
+    var currentAccount: OAAccount? {
+        guard let currentID else { return accounts.last }
+        return account(for: currentID)
+    }
+
+    /// 账号密码单独存钥匙串（每个账号一套，支持多服务器）
+    func savePassword(_ password: String, for account: OAAccount) {
+        KeychainStore.setString(password, rawKey: passwordKey(account))
+    }
+
+    func password(for account: OAAccount) -> String? {
+        let value = KeychainStore.string(rawKey: passwordKey(account)) ?? ""
+        return value.isEmpty ? nil : value
+    }
+
+    func passwordKey(username: String, host: String, port: Int) -> String {
+        "oa.password.\(username)@\(host):\(port)"
+    }
+
+    private func passwordKey(_ account: OAAccount) -> String {
+        passwordKey(username: account.username, host: account.host, port: account.port)
+    }
+
     private func persist() {
         if let data = try? JSONEncoder().encode(accounts) {
             UserDefaults.standard.set(data, forKey: accountsKey)

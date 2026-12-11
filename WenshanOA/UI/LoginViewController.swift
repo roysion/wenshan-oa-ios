@@ -278,7 +278,18 @@ final class LoginViewController: UIViewController {
 
     private func restoreState() {
         let settings = AppSettings.shared
-        usernameField.text = settings.username
+
+        // 优先后台最后使用的账号 + 该账号保存的密码
+        if let account = AccountStore.shared.currentAccount {
+            usernameField.text = account.username
+            if let password = AccountStore.shared.password(for: account), !password.isEmpty {
+                passwordField.text = password
+                rememberSwitch.isOn = true
+            }
+        } else {
+            usernameField.text = settings.username
+        }
+        if settings.autoUnitCode == false { detectedUnitCode = settings.server.unitCode }
         rememberSwitch.isOn = settings.biometricsEnabled && !settings.savedPassword.isEmpty
         biometricButton.isHidden = settings.savedPassword.isEmpty
 
@@ -505,6 +516,9 @@ final class LoginViewController: UIViewController {
                 )
                 let settings = AppSettings.shared
                 settings.username = username
+                if let account = AccountStore.shared.currentAccount, account.username == username {
+                    AccountStore.shared.savePassword(password, for: account)
+                }
                 if rememberSwitch.isOn {
                     settings.savedPassword = password
                     settings.biometricsEnabled = true
@@ -522,13 +536,14 @@ final class LoginViewController: UIViewController {
                     let probe = OAAPI(baseURL: base)
                     if let context = try? await probe.fetchContext() {
                         OASession.shared.update(context: context)
-                        AccountStore.shared.upsert(
+                        let account = AccountStore.shared.upsert(
                             username: username,
                             displayName: context.userName,
                             orgName: context.orgName,
                             host: settings.server.host,
                             port: settings.server.port
                         )
+                        AccountStore.shared.savePassword(password, for: account)
                     }
                 }
                 RootCoordinator.shared.showWorkspace(baseURL: base, sessionID: sessionID)

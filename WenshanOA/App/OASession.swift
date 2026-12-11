@@ -14,6 +14,13 @@ final class OASession {
         api = OAAPI(baseURL: baseURL)
     }
 
+    /// 切账号 / 退出时清空上下文，避免显示上一个用户
+    func reset() {
+        api = nil
+        context = OAContext()
+        contextLoaded = false
+    }
+
     func update(context newContext: OAContext) {
         context = newContext
         contextLoaded = true

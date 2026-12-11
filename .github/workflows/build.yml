@@ -56,6 +56,7 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
             ONLY_ACTIVE_ARCH=NO \
             | tee build.log
 
@@ -90,8 +91,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: 文山OA 未签名 IPA #${{ github.run_number }}
-          prerelease: true
+          name: 文山OA v${{ github.run_number }} 发布版
           body: |
             自动构建产物（未签名，需自行用 Esign / 轻松签 重签后安装）。
             提交：${{ github.sha }}

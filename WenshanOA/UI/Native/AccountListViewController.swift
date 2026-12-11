@@ -48,28 +48,45 @@ final class AccountListViewController: UIViewController {
     }
 
     private func performSwitch(_ account: OAAccount) {
+        // 清掉上一个账号的上下文，避免「我的」里还显示旧用户
+        OASession.shared.reset()
         let restored = AccountStore.shared.switchTo(accountID: account.id)
-        if !restored {
-            AppSettings.shared.hasSession = false
-            AppSettings.shared.username = account.username
-            dismiss(animated: true) {
-                RootCoordinator.shared.showLogin(message: "该账号的登录已过期，请重新登录")
-            }
+        guard restored else {
+            goToLogin(account: account, message: "该账号的登录已过期，请重新登录")
             return
         }
+
         Task {
             await ProxyManager.shared.restartAfterSettingsChange()
-            await MainActor.run {
-                guard let base = ProxyManager.shared.baseURL else {
-                    AppSettings.shared.hasSession = false
-                    RootCoordinator.shared.showLogin(message: "本地代理未就绪")
-                    return
-                }
-                AppSettings.shared.hasSession = true
-                AppSettings.shared.username = account.username
-                OASession.shared.configure(baseURL: base)
-                RootCoordinator.shared.showWorkspace(baseURL: base, sessionID: "")
+            guard let base = ProxyManager.shared.baseURL else {
+                await MainActor.run { self.goToLogin(account: account, message: "本地代理未就绪，请重试") }
+                return
             }
+
+            // 切换后必须校验会话是否真的有效，避免带着过期 Cookie 进入后满屏报错
+            let probe = OAAPI(baseURL: base)
+            if let context = try? await probe.fetchContext() {
+                await MainActor.run {
+                    CookieBridge.replaceAllInWebKit()
+                    OASession.shared.configure(baseURL: base)
+                    OASession.shared.update(context: context)
+                    AppSettings.shared.hasSession = true
+                    AppSettings.shared.username = account.username
+                    RootCoordinator.shared.showWorkspace(baseURL: base, sessionID: "")
+                }
+            } else {
+                await MainActor.run { self.goToLogin(account: account, message: "该账号的登录已失效，请重新登录") }
+            }
+        }
+    }
+
+    private func goToLogin(account: OAAccount, message: String) {
+        AppSettings.shared.hasSession = false
+        AppSettings.shared.username = account.username
+        AppSettings.shared.server.host = account.host
+        AppSettings.shared.server.port = account.port
+        dismiss(animated: true) {
+            RootCoordinator.shared.showLogin(message: message)
         }
     }
 }

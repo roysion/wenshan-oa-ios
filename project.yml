@@ -40,7 +40,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.wszjyj.oa
         PRODUCT_NAME: WenshanOA
         INFOPLIST_FILE: WenshanOA/Info.plist
-        MARKETING_VERSION: "1.0.0"
+        MARKETING_VERSION: "1.2.0"
         CURRENT_PROJECT_VERSION: "1"
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: ""

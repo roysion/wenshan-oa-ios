@@ -99,6 +99,18 @@ final class ProfileViewController: UIViewController {
                 ]
             ),
             (
+                "关于",
+                [
+                    Row(title: "当前版本", detail: Updater.versionText, symbol: "info.circle", action: {}),
+                    Row(title: "检查更新", detail: nil, symbol: "arrow.triangle.2.circlepath", action: { [weak self] in
+                        self?.checkUpdate()
+                    }),
+                    Row(title: "清理缓存", detail: CacheCleaner.sizeText(), symbol: "trash", action: { [weak self] in
+                        self?.confirmClearCache()
+                    }),
+                ]
+            ),
+            (
                 "更多",
                 [
                     Row(
@@ -116,6 +128,70 @@ final class ProfileViewController: UIViewController {
                 ]
             ),
         ]
+    }
+
+    private func checkUpdate() {
+        let loading = UIAlertController(title: "检查更新", message: "正在获取最新版本…", preferredStyle: .alert)
+        present(loading, animated: true)
+        Task {
+            do {
+                let release = try await Updater.checkLatest()
+                await MainActor.run {
+                    loading.dismiss(animated: true) {
+                        if Updater.isNewer(release) {
+                            let alert = UIAlertController(
+                                title: "发现新版本",
+                                message: "最新：\(release.tag)\n当前：\(Updater.versionText)",
+                                preferredStyle: .alert
+                            )
+                            if let url = release.downloadURL {
+                                alert.addAction(UIAlertAction(title: "下载安装包", style: .default) { _ in
+                                    UIApplication.shared.open(url)
+                                })
+                            }
+                            if let page = release.pageURL {
+                                alert.addAction(UIAlertAction(title: "打开发布页", style: .default) { _ in
+                                    UIApplication.shared.open(page)
+                                })
+                            }
+                            alert.addAction(UIAlertAction(title: "稍后", style: .cancel))
+                            self.present(alert, animated: true)
+                        } else {
+                            self.showAlert(title: "已是最新版本", message: "\(Updater.versionText)")
+                        }
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    loading.dismiss(animated: true) {
+                        self.showAlert(
+                            title: "检查更新失败",
+                            message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private func confirmClearCache() {
+        let alert = UIAlertController(
+            title: "清理缓存",
+            message: "将清除网页缓存、临时下载文件，保留账号、密码与服务器设置。",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "清理", style: .destructive) { [weak self] _ in
+            Task {
+                await CacheCleaner.clear()
+                await MainActor.run {
+                    self?.rebuildSections()
+                    self?.tableView.reloadData()
+                    self?.showAlert(title: "已清理", message: "缓存已释放")
+                }
+            }
+        })
+        present(alert, animated: true)
     }
 
     private func openSettings() {

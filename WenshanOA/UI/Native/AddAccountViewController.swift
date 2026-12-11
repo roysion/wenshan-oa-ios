@@ -262,13 +262,14 @@ final class AddAccountViewController: UIViewController {
 
                 AppSettings.shared.username = username
                 AppSettings.shared.hasSession = true
-                AccountStore.shared.upsert(
+                let account = AccountStore.shared.upsert(
                     username: username,
                     displayName: displayName,
                     orgName: orgName,
                     host: server.host,
                     port: server.port
                 )
+                AccountStore.shared.savePassword(password, for: account)
 
                 await MainActor.run {
                     guard let base = ProxyManager.shared.baseURL else {
