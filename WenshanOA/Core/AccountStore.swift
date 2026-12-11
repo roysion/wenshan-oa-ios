@@ -55,6 +55,13 @@ final class AccountStore {
         return account
     }
 
+    /// 只在登录页切换「当前账号」标记，不恢复 Cookie
+    func markCurrent(accountID: String) {
+        guard accounts.contains(where: { $0.id == accountID }) else { return }
+        currentID = accountID
+        persist()
+    }
+
     func archiveCurrentCookiesIfPossible() {
         if let currentID {
             archiveCookies(for: currentID)

@@ -21,6 +21,7 @@ final class LoginViewController: UIViewController {
     private let captchaButton = UIButton(type: .custom)
     private let captchaRow = UIStackView()
 
+    private let accountSwitchButton = UIButton(type: .system)
     private var serverButton: SecondaryButton?
     private var detectedUnitCode: String = ""
     private let rememberSwitch = UISwitch()
@@ -221,8 +222,14 @@ final class LoginViewController: UIViewController {
         card.layer.cornerRadius = 14
         card.translatesAutoresizingMaskIntoConstraints = false
 
+        configureAccountSwitchButton()
+        let usernameRow = UIStackView(arrangedSubviews: [usernameField, accountSwitchButton])
+        usernameRow.axis = .horizontal
+        usernameRow.spacing = 6
+        usernameRow.alignment = .center
+
         let rows = UIStackView(arrangedSubviews: [
-            usernameField, HairlineView(), passwordField, HairlineView(), captchaRow,
+            usernameRow, HairlineView(), passwordField, HairlineView(), captchaRow,
         ])
         rows.axis = .vertical
         rows.spacing = 0
@@ -243,6 +250,78 @@ final class LoginViewController: UIViewController {
         contentStack.addArrangedSubview(card)
         contentStack.setCustomSpacing(10, after: card)
         contentStack.addArrangedSubview(rememberRow)
+    }
+
+    private func configureAccountSwitchButton() {
+        var configuration = UIButton.Configuration.plain()
+        configuration.title = "切换"
+        configuration.image = UIImage(systemName: "chevron.up.chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
+        configuration.imagePlacement = .trailing
+        configuration.imagePadding = 2
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8)
+        configuration.baseForegroundColor = Theme.brand
+        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = UIFont.systemFont(ofSize: 13, weight: .medium)
+            return outgoing
+        }
+        accountSwitchButton.configuration = configuration
+        accountSwitchButton.translatesAutoresizingMaskIntoConstraints = false
+        accountSwitchButton.addTarget(self, action: #selector(didTapAccountSwitch), for: .touchUpInside)
+        accountSwitchButton.accessibilityLabel = "切换已保存的账号"
+    }
+
+    @objc private func didTapAccountSwitch() {
+        let accounts = AccountStore.shared.accounts
+        guard !accounts.isEmpty else {
+            showMessage("还没有保存过其他账号，登录后会自动记住")
+            return
+        }
+        let sheet = UIAlertController(title: "切换账号", message: "选择后会自动带出该账号的密码与服务器", preferredStyle: .actionSheet)
+        for account in accounts {
+            let title = [account.displayName.isEmpty ? account.username : account.displayName,
+                         account.username,
+                         "\(account.host):\(account.port)"].joined(separator: " · ")
+            let isCurrent = AccountStore.shared.currentID == account.id
+            let action = UIAlertAction(title: (isCurrent ? "✓ " : "") + title, style: .default) { [weak self] _ in
+                self?.applySavedAccount(account)
+            }
+            sheet.addAction(action)
+        }
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = accountSwitchButton
+            popover.sourceRect = accountSwitchButton.bounds
+        }
+        present(sheet, animated: true)
+    }
+
+    private func applySavedAccount(_ account: OAAccount) {
+        Haptics.tap()
+        let settings = AppSettings.shared
+        settings.hasSession = false
+        settings.username = account.username
+        AccountStore.shared.markCurrent(accountID: account.id)
+
+        usernameField.text = account.username
+        passwordField.text = AccountStore.shared.password(for: account) ?? ""
+
+        let serverChanged = settings.server.host != account.host || settings.server.port != account.port
+        settings.server.host = account.host
+        settings.server.port = account.port
+        refreshServerLabel()
+
+        if serverChanged {
+            showMessage("正在切换到 \(account.host):\(account.port)…")
+            Task {
+                await ProxyManager.shared.restartAfterSettingsChange()
+                await prepareConnection()
+            }
+        } else if loginClient == nil {
+            Task { await prepareConnection() }
+        } else {
+            Task { await loadCaptcha() }
+        }
     }
 
     private func buildActions() {
