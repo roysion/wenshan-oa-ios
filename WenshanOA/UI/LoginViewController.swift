@@ -70,14 +70,23 @@ final class LoginViewController: UIViewController {
         let settingsButton = UIButton(type: .system)
         settingsButton.setImage(UIImage(systemName: "gearshape"), for: .normal)
         settingsButton.tintColor = Theme.textSecondary
+        settingsButton.backgroundColor = Theme.card
+        settingsButton.layer.cornerRadius = 18
+        settingsButton.layer.shadowColor = UIColor.black.cgColor
+        settingsButton.layer.shadowOpacity = 0.08
+        settingsButton.layer.shadowRadius = 6
+        settingsButton.layer.shadowOffset = CGSize(width: 0, height: 2)
         settingsButton.addTarget(self, action: #selector(didTapSettings), for: .touchUpInside)
         settingsButton.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(settingsButton)
+        settingsButton.accessibilityLabel = "设置"
 
         scrollView.alwaysBounceVertical = true
         scrollView.keyboardDismissMode = .interactive
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scrollView)
+        // 关键：滚动视图会铺满整屏，必须把设置按钮提到最上层，否则点不到
+        view.addSubview(settingsButton)
+        view.bringSubviewToFront(settingsButton)
 
         contentStack.axis = .vertical
         contentStack.spacing = 14
@@ -87,8 +96,8 @@ final class LoginViewController: UIViewController {
         NSLayoutConstraint.activate([
             settingsButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4),
             settingsButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
-            settingsButton.widthAnchor.constraint(equalToConstant: 40),
-            settingsButton.heightAnchor.constraint(equalToConstant: 40),
+            settingsButton.widthAnchor.constraint(equalToConstant: 36),
+            settingsButton.heightAnchor.constraint(equalToConstant: 36),
 
             scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
