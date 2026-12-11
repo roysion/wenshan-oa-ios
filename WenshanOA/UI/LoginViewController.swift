@@ -25,7 +25,6 @@ final class LoginViewController: UIViewController {
     private var detectedUnitCode: String = ""
     private let rememberSwitch = UISwitch()
     private let rememberLabel = UILabel()
-    private let biometricButton = SecondaryButton()
     private let loginButton = PrimaryButton()
     private let messageLabel = UILabel()
     private let spinner = UIActivityIndicatorView(style: .medium)
@@ -222,7 +221,7 @@ final class LoginViewController: UIViewController {
         card.addSubview(rows)
         rows.pinToEdges(of: card, insets: UIEdgeInsets(top: 4, left: 16, bottom: 4, right: 16))
 
-        rememberLabel.text = "记住密码（Face ID 解锁）"
+        rememberLabel.text = "记住密码（下次自动填充）"
         rememberLabel.font = .systemFont(ofSize: 13)
         rememberLabel.textColor = Theme.textSecondary
         rememberSwitch.onTintColor = Theme.brand
@@ -241,10 +240,6 @@ final class LoginViewController: UIViewController {
         loginButton.setTitle("登 录", for: .normal)
         loginButton.addTarget(self, action: #selector(didTapLogin), for: .touchUpInside)
 
-        biometricButton.setTitle("使用 Face ID 填充账号密码", for: .normal)
-        biometricButton.addTarget(self, action: #selector(didTapBiometrics), for: .touchUpInside)
-        biometricButton.isHidden = true
-
         let serverButton = SecondaryButton()
         serverButton.titleLabel?.font = .systemFont(ofSize: 13)
         serverButton.addTarget(self, action: #selector(didTapSettings), for: .touchUpInside)
@@ -252,7 +247,6 @@ final class LoginViewController: UIViewController {
         refreshServerLabel()
 
         contentStack.addArrangedSubview(loginButton)
-        contentStack.addArrangedSubview(biometricButton)
         contentStack.addArrangedSubview(serverButton)
     }
 
@@ -277,6 +271,11 @@ final class LoginViewController: UIViewController {
     // MARK: - 状态
 
     private func restoreState() {
+        // 旧版本用全局密码做过 Face ID 填充，会跨账号串号：这里清掉
+        if !AppSettings.shared.savedPassword.isEmpty {
+            AppSettings.shared.savedPassword = ""
+            AppSettings.shared.biometricsEnabled = false
+        }
         let settings = AppSettings.shared
 
         // 优先后台最后使用的账号 + 该账号保存的密码
@@ -290,8 +289,8 @@ final class LoginViewController: UIViewController {
             usernameField.text = settings.username
         }
         if settings.autoUnitCode == false { detectedUnitCode = settings.server.unitCode }
-        rememberSwitch.isOn = settings.biometricsEnabled && !settings.savedPassword.isEmpty
-        biometricButton.isHidden = settings.savedPassword.isEmpty
+        rememberSwitch.isOn = AccountStore.shared.currentAccount
+            .flatMap { AccountStore.shared.password(for: $0) } != nil
 
         if let message = initialMessage, !message.isEmpty {
             showMessage(message, color: Theme.warning)
@@ -443,33 +442,6 @@ final class LoginViewController: UIViewController {
         present(nav, animated: true)
     }
 
-    @objc private func didTapBiometrics() {
-        let settings = AppSettings.shared
-        let saved = settings.savedPassword
-        guard !saved.isEmpty else {
-            showMessage("未保存密码，请先手动登录一次并打开“记住密码”")
-            return
-        }
-        let context = LAContext()
-        var error: NSError?
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
-            showMessage("当前设备不支持生物识别或未设置密码")
-            return
-        }
-        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "解锁已保存的 OA 账号密码") { [weak self] success, _ in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                if success {
-                    self.usernameField.text = settings.username
-                    self.passwordField.text = saved
-                    self.showMessage("")
-                } else {
-                    self.showMessage("身份验证未通过")
-                }
-            }
-        }
-    }
-
     @objc private func didTapLogin() {
         guard !isBusy else { return }
         view.endEditing(true)
@@ -519,12 +491,19 @@ final class LoginViewController: UIViewController {
                 if let account = AccountStore.shared.currentAccount, account.username == username {
                     AccountStore.shared.savePassword(password, for: account)
                 }
-                if rememberSwitch.isOn {
-                    settings.savedPassword = password
-                    settings.biometricsEnabled = true
-                } else {
-                    settings.savedPassword = ""
-                    settings.biometricsEnabled = false
+                if let account = AccountStore.shared.currentAccount, account.username == username {
+                    if rememberSwitch.isOn {
+                        AccountStore.shared.savePassword(password, for: account)
+                    } else {
+                        KeychainStore.setString(
+                            "",
+                            rawKey: AccountStore.shared.passwordKey(
+                                username: account.username,
+                                host: account.host,
+                                port: account.port
+                            )
+                        )
+                    }
                 }
                 guard let base = ProxyManager.shared.baseURL else {
                     throw OALoginError.network("本地代理已断开")
