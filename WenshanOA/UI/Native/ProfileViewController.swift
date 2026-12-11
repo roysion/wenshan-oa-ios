@@ -4,6 +4,9 @@ import UIKit
 final class ProfileViewController: UIViewController {
     private let api: OAAPI
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
+    private let downloadOverlay = UIView()
+    private let downloadBar = UIProgressView(progressViewStyle: .default)
+    private let downloadLabel = UILabel()
 
     private struct Row {
         let title: String
@@ -29,6 +32,7 @@ final class ProfileViewController: UIViewController {
         view.backgroundColor = Theme.background
         navigationController?.navigationBar.prefersLargeTitles = true
         buildTable()
+        buildDownloadOverlay()
         rebuildSections()
         NotificationCenter.default.addObserver(
             forName: .proxyStateChanged,
@@ -38,6 +42,96 @@ final class ProfileViewController: UIViewController {
             self?.rebuildSections()
             self?.tableView.reloadData()
         }
+    }
+
+    private func buildDownloadOverlay() {
+        downloadOverlay.backgroundColor = UIColor.black.withAlphaComponent(0.35)
+        downloadOverlay.isHidden = true
+        downloadOverlay.translatesAutoresizingMaskIntoConstraints = false
+
+        let card = UIView()
+        card.backgroundColor = Theme.card
+        card.layer.cornerRadius = 14
+        card.layer.cornerCurve = .continuous
+        card.translatesAutoresizingMaskIntoConstraints = false
+
+        downloadLabel.font = Theme.caption(13)
+        downloadLabel.textColor = Theme.textSecondary
+        downloadLabel.text = "正在下载升级包…"
+        downloadLabel.numberOfLines = 2
+
+        downloadBar.progressTintColor = Theme.brand
+        downloadBar.trackTintColor = Theme.separator
+        downloadBar.translatesAutoresizingMaskIntoConstraints = false
+
+        let cancel = SecondaryButton()
+        cancel.setTitle("取消", for: .normal)
+        cancel.addTarget(self, action: #selector(didTapCancelDownload), for: .touchUpInside)
+
+        let stack = UIStackView(arrangedSubviews: [downloadLabel, downloadBar, cancel])
+        stack.axis = .vertical
+        stack.spacing = 10
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(stack)
+        stack.pinToEdges(of: card, insets: UIEdgeInsets(top: 16, left: 18, bottom: 12, right: 18))
+
+        downloadOverlay.addSubview(card)
+        view.addSubview(downloadOverlay)
+        downloadOverlay.pinToEdges(of: view)
+
+        NSLayoutConstraint.activate([
+            card.centerXAnchor.constraint(equalTo: downloadOverlay.centerXAnchor),
+            card.centerYAnchor.constraint(equalTo: downloadOverlay.centerYAnchor),
+            card.widthAnchor.constraint(equalToConstant: 260),
+            downloadBar.heightAnchor.constraint(equalToConstant: 4),
+        ])
+    }
+
+    @objc private func didTapCancelDownload() {
+        UpdateDownloader.shared.cancel()
+    }
+
+    private func startUpdateDownload(_ release: Updater.Release) {
+        guard let url = release.downloadURL else {
+            showAlert(title: "下载失败", message: "该版本没有可用的安装包")
+            return
+        }
+        downloadOverlay.isHidden = false
+        downloadBar.progress = 0
+        downloadLabel.text = "正在下载 \(release.tag)…"
+
+        Task {
+            do {
+                let file = try await UpdateDownloader.shared.download(
+                    from: url,
+                    suggestedName: "WenshanOA-\(release.tag).ipa"
+                ) { progress in
+                    self.downloadBar.setProgress(Float(progress), animated: true)
+                    self.downloadLabel.text = String(format: "正在下载 %@… %.0f%%", release.tag, progress * 100)
+                }
+                await MainActor.run {
+                    self.downloadOverlay.isHidden = true
+                    self.presentShareSheet(for: file)
+                }
+            } catch {
+                await MainActor.run {
+                    self.downloadOverlay.isHidden = true
+                    self.showAlert(
+                        title: "下载失败",
+                        message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                    )
+                }
+            }
+        }
+    }
+
+    private func presentShareSheet(for file: URL) {
+        let activity = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+        if let popover = activity.popoverPresentationController {
+            popover.sourceView = view
+            popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+        }
+        present(activity, animated: true)
     }
 
     private func buildTable() {
@@ -144,14 +238,9 @@ final class ProfileViewController: UIViewController {
                                 message: "最新：\(release.tag)\n当前：\(Updater.versionText)",
                                 preferredStyle: .alert
                             )
-                            if let url = release.downloadURL {
+                            if release.downloadURL != nil {
                                 alert.addAction(UIAlertAction(title: "下载安装包", style: .default) { _ in
-                                    UIApplication.shared.open(url)
-                                })
-                            }
-                            if let page = release.pageURL {
-                                alert.addAction(UIAlertAction(title: "打开发布页", style: .default) { _ in
-                                    UIApplication.shared.open(page)
+                                    self.startUpdateDownload(release)
                                 })
                             }
                             alert.addAction(UIAlertAction(title: "稍后", style: .cancel))
