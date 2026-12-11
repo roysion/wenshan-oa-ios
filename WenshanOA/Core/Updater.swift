@@ -74,7 +74,7 @@ enum CacheCleaner {
     }
 
     static func cacheSize() -> Int64 {
-        var total: Int64 = URLCache.shared.currentDiskUsage + URLCache.shared.currentMemoryUsage
+        var total: Int64 = Int64(URLCache.shared.currentDiskUsage) + Int64(URLCache.shared.currentMemoryUsage)
         total += directorySize(FileManager.default.temporaryDirectory.appendingPathComponent("oa-downloads", isDirectory: true))
         return total
     }
