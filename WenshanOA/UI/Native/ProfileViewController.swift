@@ -111,7 +111,16 @@ final class ProfileViewController: UIViewController {
                 }
                 await MainActor.run {
                     self.downloadOverlay.isHidden = true
-                    self.presentShareSheet(for: file)
+                    let alert = UIAlertController(
+                        title: "下载完成",
+                        message: "已下载 \(release.tag)\n文件：\(file.lastPathComponent)\n\n请用 Esign / 轻松签 打开该文件完成安装。",
+                        preferredStyle: .alert
+                    )
+                    alert.addAction(UIAlertAction(title: "打开安装包", style: .default) { _ in
+                        self.presentShareSheet(for: file)
+                    })
+                    alert.addAction(UIAlertAction(title: "稍后", style: .cancel))
+                    self.present(alert, animated: true)
                 }
             } catch {
                 await MainActor.run {
