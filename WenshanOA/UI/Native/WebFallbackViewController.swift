@@ -2,7 +2,7 @@ import UIKit
 import WebKit
 
 /// 网页兜底：强制以电脑版布局渲染（1920pt 宽的页面 + 外层可缩放移动）
-final class WebFallbackViewController: UIViewController {
+final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
     private let startURL: URL
 
     private let outer = UIScrollView()
