@@ -94,7 +94,8 @@ final class WebFallbackViewController: UIViewController {
         outer.addSubview(webView)
 
         contentObserver = webView.scrollView.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
-            DispatchQueue.main.async { self?.applyLayout() }
+            // 纵向滚动由页面自己处理，这里不需要重排
+            _ = self
         }
     }
 
@@ -162,40 +163,55 @@ final class WebFallbackViewController: UIViewController {
 
     /// 电脑版：WebView 固定 1920 宽，外层滚动容器缩放显示；手机版：WebView 与应用同宽、自己滚动
     private var lastLayoutWidth: CGFloat = 0
-    private var lastContentHeight: CGFloat = 0
+    private var isAdjusting = false
 
     private func applyLayout(force: Bool = false) {
         let containerWidth = max(outer.bounds.width, 1)
         let containerHeight = max(outer.bounds.height, 1)
-        let naturalHeight = max(webView.scrollView.contentSize.height, containerHeight)
 
         if isPCMode {
-            webView.scrollView.isScrollEnabled = false
-            outer.isScrollEnabled = true
-
-            guard force || abs(containerWidth - lastLayoutWidth) > 0.5 || abs(naturalHeight - lastContentHeight) > 1 else { return }
+            let widthChanged = abs(containerWidth - lastLayoutWidth) > 0.5
             lastLayoutWidth = containerWidth
-            lastContentHeight = naturalHeight
-
-            webView.frame = CGRect(x: 0, y: 0, width: desktopWidth, height: naturalHeight)
 
             let fitScale = containerWidth / desktopWidth
             outer.minimumZoomScale = fitScale * 0.5
-            outer.maximumZoomScale = max(2.5, fitScale * 8)
-            if !userZoomed {
+            outer.maximumZoomScale = max(2.5, fitScale * 10)
+
+            if force || widthChanged || !userZoomed {
+                userZoomed = false
                 outer.setZoomScale(fitScale, animated: false)
             }
+            applyPCLayout(containerWidth: containerWidth, containerHeight: containerHeight)
         } else {
-            webView.scrollView.isScrollEnabled = true
             lastLayoutWidth = containerWidth
-            lastContentHeight = containerHeight
+            webView.scrollView.isScrollEnabled = true
             webView.frame = CGRect(x: 0, y: 0, width: containerWidth, height: containerHeight)
             outer.setZoomScale(1.0, animated: false)
+            outer.contentSize = CGSize(width: containerWidth, height: containerHeight)
         }
+    }
+
+    /// 电脑版：WebView 固定 1920 宽，高度 = 可视高度 / 缩放比例；
+    /// 外层只负责横向平移与缩放，纵向滚动仍交给页面自己
+    private func applyPCLayout(containerWidth: CGFloat, containerHeight: CGFloat) {
+        guard !isAdjusting else { return }
+        isAdjusting = true
+        defer { isAdjusting = false }
+
+        let scale = max(outer.zoomScale, 0.01)
+        let viewHeight = containerHeight / scale
+        webView.scrollView.isScrollEnabled = true
+        webView.frame = CGRect(x: 0, y: 0, width: desktopWidth, height: viewHeight)
+        outer.contentSize = CGSize(width: desktopWidth * scale, height: containerHeight)
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? {
         isPCMode ? webView : nil
+    }
+
+    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        guard isPCMode else { return }
+        applyPCLayout(containerWidth: max(outer.bounds.width, 1), containerHeight: max(outer.bounds.height, 1))
     }
 
     // MARK: - 操作
