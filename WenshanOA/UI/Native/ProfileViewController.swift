@@ -147,8 +147,8 @@ final class ProfileViewController: UIViewController {
     private func profileName() -> String {
         let context = OASession.shared.context
         if !context.userName.isEmpty {
-            let org = context.orgName.isEmpty ? "" : " · " + context.orgName
-            return context.userName + org
+            let org = context.displayOrgName
+            return org.isEmpty ? context.userName : context.userName + " · " + org
         }
         return AppSettings.shared.username.isEmpty ? "—" : AppSettings.shared.username
     }

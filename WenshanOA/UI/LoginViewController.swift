@@ -606,7 +606,7 @@ final class LoginViewController: UIViewController {
                         let account = AccountStore.shared.upsert(
                             username: username,
                             displayName: context.userName,
-                            orgName: context.orgName,
+                            orgName: context.displayOrgName,
                             host: settings.server.host,
                             port: settings.server.port
                         )

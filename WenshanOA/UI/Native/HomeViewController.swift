@@ -29,6 +29,7 @@ final class HomeViewController: UIViewController {
         navigationController?.navigationBar.prefersLargeTitles = true
         navigationItem.largeTitleDisplayMode = .always
         buildUI()
+        updateGreetingName()
         OASession.shared.loadContextIfNeeded()
         load()
         NotificationCenter.default.addObserver(
@@ -97,11 +98,22 @@ final class HomeViewController: UIViewController {
     }
 
     private func updateGreetingName() {
-        let name = OASession.shared.context.userName
-        if !name.isEmpty {
-            subLabel.text = (subLabel.text ?? "").components(separatedBy: " · ").first.map { $0 + " · " + name }
-                ?? "文山州教育体育局 · " + name
-            avatarLabel.text = String(name.prefix(1))
+        let context = OASession.shared.context
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "M月d日 EEEE"
+        let dateText = formatter.string(from: Date())
+
+        var parts: [String] = [dateText]
+        let org = context.displayOrgName.isEmpty
+            ? (AccountStore.shared.currentAccount?.orgName ?? "")
+            : context.displayOrgName
+        if !org.isEmpty { parts.append(org) }
+        if !context.userName.isEmpty { parts.append(context.userName) }
+        subLabel.text = parts.joined(separator: " · ")
+
+        if !context.userName.isEmpty {
+            avatarLabel.text = String(context.userName.prefix(1))
         }
     }
 
@@ -122,7 +134,7 @@ final class HomeViewController: UIViewController {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "zh_CN")
         formatter.dateFormat = "M月d日 EEEE"
-        subLabel.text = formatter.string(from: Date()) + " · 文山州教育体育局"
+        subLabel.text = formatter.string(from: Date())
         subLabel.font = Theme.caption(12)
         subLabel.textColor = Theme.textTertiary
 

@@ -186,7 +186,13 @@ final class OAAPI {
         context.ognID = (dict["currentOgnID"] as? String) ?? ""
         context.personCode = (dict["currentPersonCode"] as? String) ?? ""
         context.userName = (dict["currentPersonName"] as? String) ?? (dict["username"] as? String) ?? ""
-        context.orgName = (dict["currentOrgFullName"] as? String) ?? (dict["currentOgnName"] as? String) ?? ""
+        context.orgName = (dict["currentOrgFullName"] as? String)
+            ?? (dict["currentOrgName"] as? String)
+            ?? ""
+        context.ognName = (dict["currentOgnName"] as? String)
+            ?? (dict["currentOrgName"] as? String)
+            ?? ""
+        context.deptName = (dict["currentDeptName"] as? String) ?? ""
         return context
     }
 
@@ -446,7 +452,24 @@ struct OAContext: Codable {
     var ognID: String = ""
     var personCode: String = ""
     var userName: String = ""
+    /// 完整路径，如 /西畴县/西畴县政府各部门/西畴县教育体育局/办公室
     var orgName: String = ""
+    /// 机构简称，如 西畴县教育体育局
+    var ognName: String = ""
+    /// 部门名，如 办公室
+    var deptName: String = ""
+
+    /// 用于界面展示的单位名：优先「机构 · 部门」
+    var displayOrgName: String {
+        let parts = [ognName, deptName].filter { !$0.isEmpty }
+        if !parts.isEmpty { return parts.joined(separator: " · ") }
+        if !orgName.isEmpty {
+            // 兜底：从完整路径里取最后两级
+            let segments = orgName.split(separator: "/").map(String.init)
+            return segments.suffix(2).joined(separator: " · ")
+        }
+        return ""
+    }
 }
 
 // MARK: - 收文管理的各个列表来源
