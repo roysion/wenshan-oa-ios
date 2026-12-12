@@ -166,15 +166,17 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
     private var isAdjusting = false
 
     private func applyLayout(force: Bool = false) {
-        let containerWidth = max(outer.bounds.width, 1)
-        let containerHeight = max(outer.bounds.height, 1)
+        let containerWidth = outer.bounds.width
+        let containerHeight = outer.bounds.height
+        // 布局尚未完成时不要设缩放，否则会缩成 0 变成白屏
+        guard containerWidth > 50, containerHeight > 50 else { return }
 
         if isPCMode {
             let widthChanged = abs(containerWidth - lastLayoutWidth) > 0.5
             lastLayoutWidth = containerWidth
 
-            let fitScale = containerWidth / desktopWidth
-            outer.minimumZoomScale = fitScale * 0.5
+            let fitScale = max(0.05, containerWidth / desktopWidth)
+            outer.minimumZoomScale = max(0.03, fitScale * 0.8)
             outer.maximumZoomScale = max(2.5, fitScale * 10)
 
             if force || widthChanged || !userZoomed {
@@ -198,8 +200,9 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
         isAdjusting = true
         defer { isAdjusting = false }
 
-        let scale = max(outer.zoomScale, 0.01)
-        let viewHeight = containerHeight / scale
+        let fitScale = max(0.05, containerWidth / desktopWidth)
+        let scale = max(outer.zoomScale, max(0.03, fitScale * 0.8))
+        let viewHeight = max(containerHeight / scale, containerHeight)
         webView.scrollView.isScrollEnabled = true
         webView.frame = CGRect(x: 0, y: 0, width: desktopWidth, height: viewHeight)
         outer.contentSize = CGSize(width: desktopWidth * scale, height: containerHeight)
@@ -268,7 +271,25 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
 
 extension WebFallbackViewController: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        applyLayout()
+        applyLayout(force: true)
+        // 空白检测：3 秒后如果页面几乎没有内容，给出提示
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self, self.isPCMode else { return }
+            webView.evaluateJavaScript("document.body ? document.body.innerText.trim().length : 0") { value, _ in
+                let length = (value as? NSNumber)?.intValue ?? 0
+                if length < 4 {
+                    self.showBlankHint()
+                }
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        showLoadError(error)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        showLoadError(error)
     }
 
     func webView(
@@ -281,5 +302,41 @@ extension WebFallbackViewController: WKNavigationDelegate, WKUIDelegate {
             webView.load(URLRequest(url: url))
         }
         return nil
+    }
+}
+
+
+extension WebFallbackViewController {
+    private func showBlankHint() {
+        guard presentedViewController == nil else { return }
+        let alert = UIAlertController(
+            title: "页面显示为空",
+            message: "电脑版布局下没取到内容，可以试试手机版，或重新加载。",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "切到手机版", style: .default) { [weak self] _ in
+            self?.toggleMode()
+        })
+        alert.addAction(UIAlertAction(title: "重新加载", style: .default) { [weak self] _ in
+            self?.webView.reload()
+        })
+        alert.addAction(UIAlertAction(title: "关闭", style: .cancel))
+        present(alert, animated: true)
+    }
+
+    private func showLoadError(_ error: Error) {
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain, nsError.code == NSURLErrorCancelled { return }
+        guard presentedViewController == nil else { return }
+        let alert = UIAlertController(
+            title: "页面加载失败",
+            message: error.localizedDescription,
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "重试", style: .default) { [weak self] _ in
+            self?.webView.reload()
+        })
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        present(alert, animated: true)
     }
 }
