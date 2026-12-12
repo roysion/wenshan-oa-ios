@@ -1,10 +1,14 @@
 import UIKit
 import WebKit
 
-/// 网页兜底：以「电脑版」方式打开门户（1920 宽布局 + 可缩放移动）
+/// 网页兜底：强制以电脑版布局渲染（1920pt 宽的页面 + 外层可缩放移动）
 final class WebFallbackViewController: UIViewController {
     private let startURL: URL
+
+    private let outer = UIScrollView()
     private var webView: WKWebView!
+    private var contentObserver: NSKeyValueObservation?
+    private var userZoomed = false
 
     private let modeButton = UIButton(type: .system)
     private let zoomOutButton = UIButton(type: .system)
@@ -12,48 +16,12 @@ final class WebFallbackViewController: UIViewController {
     private let refreshButton = UIButton(type: .system)
     private let bottomBar = UIView()
 
+    /// 电脑版渲染宽度（CSS px）
+    private let desktopWidth: CGFloat = 1920
     private var isPCMode = true
-    private var zoom: CGFloat = 1.0
 
     private static let desktopUserAgent =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
-
-    /// 强制 1920 宽的桌面版布局，并允许双指缩放
-    private static let desktopViewportScript = """
-    (function () {
-      window.__oaPCMode = true;
-      function apply() {
-        if (window.__oaPCMode !== true) { return; }
-        var content = 'width=1920, initial-scale=1, maximum-scale=5, user-scalable=yes';
-        var meta = document.querySelector('meta[name=viewport]');
-        if (!meta) {
-          meta = document.createElement('meta');
-          meta.setAttribute('name', 'viewport');
-          (document.head || document.documentElement).appendChild(meta);
-        }
-        if (meta.getAttribute('content') !== content) {
-          meta.setAttribute('content', content);
-        }
-        var style = document.getElementById('__oa_pc__');
-        if (!style) {
-          style = document.createElement('style');
-          style.id = '__oa_pc__';
-          style.appendChild(document.createTextNode('html{-webkit-text-size-adjust:100% !important}'));
-          (document.head || document.documentElement).appendChild(style);
-        }
-      }
-      apply();
-      document.addEventListener('DOMContentLoaded', apply);
-      setInterval(apply, 1200);
-    })();
-    """
-
-    private static let mobileViewportScript = """
-    (function () {
-      var meta = document.querySelector('meta[name=viewport]');
-      if (meta) { meta.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes'); }
-    })();
-    """
 
     init(startURL: URL) {
         self.startURL = startURL
@@ -65,17 +33,47 @@ final class WebFallbackViewController: UIViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
+    deinit {
+        contentObserver?.invalidate()
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = Theme.background
         title = "完整功能"
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .close, target: self, action: #selector(closeSelf))
+        buildScrollContainer()
         buildWebView()
         buildBottomBar()
-        applyMode(reload: false)
+        applyLayout()
+        CookieBridge.syncToWebKit { [weak self] in
+            guard let self else { return }
+            self.webView.load(URLRequest(url: self.startURL))
+        }
     }
 
-    // MARK: - 界面
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if abs(outer.bounds.width - lastLayoutWidth) > 0.5 {
+            userZoomed = false
+        }
+        applyLayout()
+    }
+
+    // MARK: - 构建
+
+    private func buildScrollContainer() {
+        outer.delegate = self
+        outer.bouncesZoom = true
+        outer.alwaysBounceVertical = true
+        outer.alwaysBounceHorizontal = true
+        outer.showsVerticalScrollIndicator = true
+        outer.showsHorizontalScrollIndicator = true
+        outer.backgroundColor = Theme.background
+        outer.translatesAutoresizingMaskIntoConstraints = false
+        outer.contentInsetAdjustmentBehavior = .never
+        view.addSubview(outer)
+    }
 
     private func buildWebView() {
         let configuration = WKWebViewConfiguration()
@@ -85,32 +83,19 @@ final class WebFallbackViewController: UIViewController {
         configuration.defaultWebpagePreferences.preferredContentMode = .desktop
         configuration.websiteDataStore = .default()
 
-        let controller = WKUserContentController()
-        controller.addUserScript(WKUserScript(
-            source: Self.desktopViewportScript,
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: true
-        ))
-        configuration.userContentController = controller
-
         webView = WKWebView(frame: .zero, configuration: configuration)
-        webView.translatesAutoresizingMaskIntoConstraints = false
         webView.navigationDelegate = self
         webView.uiDelegate = self
-        webView.allowsBackForwardNavigationGestures = true
         webView.allowsLinkPreview = true
-        webView.scrollView.bouncesZoom = true
-        webView.scrollView.maximumZoomScale = 5.0
-        webView.scrollView.minimumZoomScale = 0.5
-        webView.scrollView.pinchGestureRecognizer?.isEnabled = true
         webView.customUserAgent = Self.desktopUserAgent
+        webView.scrollView.isScrollEnabled = false
+        webView.scrollView.bounces = false
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        outer.addSubview(webView)
 
-        view.addSubview(webView)
-        NSLayoutConstraint.activate([
-            webView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-        ])
+        contentObserver = webView.scrollView.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.applyLayout() }
+        }
     }
 
     private func buildBottomBar() {
@@ -121,7 +106,7 @@ final class WebFallbackViewController: UIViewController {
         let hairline = HairlineView()
         bottomBar.addSubview(hairline)
 
-        configure(modeButton, title: "电脑版", symbol: "desktopcomputer")
+        configure(modeButton, title: isPCMode ? "电脑版" : "手机版", symbol: isPCMode ? "desktopcomputer" : "iphone", highlighted: isPCMode)
         configure(zoomOutButton, title: "缩小", symbol: "minus.magnifyingglass")
         configure(zoomInButton, title: "放大", symbol: "plus.magnifyingglass")
         configure(refreshButton, title: "刷新", symbol: "arrow.clockwise")
@@ -138,30 +123,33 @@ final class WebFallbackViewController: UIViewController {
         bottomBar.addSubview(stack)
 
         NSLayoutConstraint.activate([
+            outer.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            outer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            outer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            outer.bottomAnchor.constraint(equalTo: bottomBar.topAnchor),
+
             bottomBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             bottomBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             bottomBar.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            bottomBar.heightAnchor.constraint(equalToConstant: 56),
+            bottomBar.heightAnchor.constraint(equalToConstant: 64),
 
             hairline.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor),
             hairline.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor),
             hairline.topAnchor.constraint(equalTo: bottomBar.topAnchor),
 
-            stack.topAnchor.constraint(equalTo: bottomBar.topAnchor, constant: 6),
+            stack.topAnchor.constraint(equalTo: bottomBar.topAnchor, constant: 10),
             stack.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor, constant: 8),
             stack.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor, constant: -8),
-            stack.heightAnchor.constraint(equalToConstant: 44),
+            stack.heightAnchor.constraint(equalToConstant: 40),
         ])
-
-        webView.bottomAnchor.constraint(equalTo: bottomBar.topAnchor).isActive = true
     }
 
-    private func configure(_ button: UIButton, title: String, symbol: String) {
+    private func configure(_ button: UIButton, title: String, symbol: String, highlighted: Bool = false) {
         var configuration = UIButton.Configuration.plain()
         configuration.title = title
         configuration.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 13))
         configuration.imagePadding = 5
-        configuration.baseForegroundColor = Theme.textSecondary
+        configuration.baseForegroundColor = highlighted ? Theme.brand : Theme.textSecondary
         configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var outgoing = incoming
             outgoing.font = UIFont.systemFont(ofSize: 12)
@@ -170,10 +158,54 @@ final class WebFallbackViewController: UIViewController {
         button.configuration = configuration
     }
 
-    // MARK: - 模式
+    // MARK: - 布局
 
-    private func applyMode(reload: Bool) {
+    /// 电脑版：WebView 固定 1920 宽，外层滚动容器缩放显示；手机版：WebView 与应用同宽、自己滚动
+    private var lastLayoutWidth: CGFloat = 0
+    private var lastContentHeight: CGFloat = 0
+
+    private func applyLayout(force: Bool = false) {
+        let containerWidth = max(outer.bounds.width, 1)
+        let containerHeight = max(outer.bounds.height, 1)
+        let naturalHeight = max(webView.scrollView.contentSize.height, containerHeight)
+
+        if isPCMode {
+            webView.scrollView.isScrollEnabled = false
+            outer.isScrollEnabled = true
+
+            guard force || abs(containerWidth - lastLayoutWidth) > 0.5 || abs(naturalHeight - lastContentHeight) > 1 else { return }
+            lastLayoutWidth = containerWidth
+            lastContentHeight = naturalHeight
+
+            webView.frame = CGRect(x: 0, y: 0, width: desktopWidth, height: naturalHeight)
+
+            let fitScale = containerWidth / desktopWidth
+            outer.minimumZoomScale = fitScale * 0.5
+            outer.maximumZoomScale = max(2.5, fitScale * 8)
+            if !userZoomed {
+                outer.setZoomScale(fitScale, animated: false)
+            }
+        } else {
+            webView.scrollView.isScrollEnabled = true
+            lastLayoutWidth = containerWidth
+            lastContentHeight = containerHeight
+            webView.frame = CGRect(x: 0, y: 0, width: containerWidth, height: containerHeight)
+            outer.setZoomScale(1.0, animated: false)
+        }
+    }
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? {
+        isPCMode ? webView : nil
+    }
+
+    // MARK: - 操作
+
+    @objc private func toggleMode() {
+        isPCMode.toggle()
+        Haptics.tap()
+        userZoomed = false
         webView.customUserAgent = isPCMode ? Self.desktopUserAgent : nil
+
         var configuration = modeButton.configuration
         configuration?.title = isPCMode ? "电脑版" : "手机版"
         configuration?.image = UIImage(
@@ -184,42 +216,33 @@ final class WebFallbackViewController: UIViewController {
         modeButton.configuration = configuration
 
         if isPCMode {
-            webView.evaluateJavaScript(Self.desktopViewportScript, completionHandler: nil)
-        } else {
-            webView.evaluateJavaScript("window.__oaPCMode = false;", completionHandler: nil)
-            webView.evaluateJavaScript(Self.mobileViewportScript, completionHandler: nil)
+            outer.setZoomScale(1.0, animated: false)
         }
+        applyLayout()
 
-        if reload {
-            var request = URLRequest(url: webView.url ?? startURL)
-            request.cachePolicy = .reloadIgnoringLocalCacheData
-            webView.load(request)
-        } else {
-            CookieBridge.syncToWebKit { [weak self] in
-                guard let self else { return }
-                self.webView.load(URLRequest(url: self.startURL))
-            }
-        }
-    }
-
-    @objc private func toggleMode() {
-        isPCMode.toggle()
-        Haptics.tap()
-        applyMode(reload: true)
-    }
-
-    @objc private func zoomOut() {
-        zoom = max(0.5, zoom - 0.15)
-        webView.pageZoom = zoom
+        var request = URLRequest(url: webView.url ?? startURL)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        webView.load(request)
     }
 
     @objc private func zoomIn() {
-        zoom = min(3.0, zoom + 0.15)
-        webView.pageZoom = zoom
+        guard isPCMode else { return }
+        userZoomed = true
+        outer.setZoomScale(min(outer.zoomScale * 1.25, outer.maximumZoomScale), animated: true)
+    }
+
+    @objc private func zoomOut() {
+        guard isPCMode else { return }
+        userZoomed = true
+        outer.setZoomScale(max(outer.zoomScale / 1.25, outer.minimumZoomScale), animated: true)
     }
 
     @objc private func refresh() {
         webView.reload()
+    }
+
+    func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+        userZoomed = true
     }
 
     @objc private func closeSelf() {
@@ -228,6 +251,10 @@ final class WebFallbackViewController: UIViewController {
 }
 
 extension WebFallbackViewController: WKNavigationDelegate, WKUIDelegate {
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        applyLayout()
+    }
+
     func webView(
         _ webView: WKWebView,
         createWebViewWith configuration: WKWebViewConfiguration,
