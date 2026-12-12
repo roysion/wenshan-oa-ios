@@ -202,6 +202,9 @@ final class ProfileViewController: UIViewController {
                     Row(title: "清理缓存", detail: CacheCleaner.sizeText(), symbol: "trash", action: { [weak self] in
                         self?.confirmClearCache()
                     }),
+                    Row(title: "诊断信息", detail: "账号 / 单位 / 服务器", symbol: "stethoscope", action: { [weak self] in
+                        self?.navigationController?.pushViewController(DiagnosticsViewController(), animated: true)
+                    }),
                 ]
             ),
             (

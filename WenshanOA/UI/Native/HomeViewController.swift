@@ -105,10 +105,14 @@ final class HomeViewController: UIViewController {
         let dateText = formatter.string(from: Date())
 
         var parts: [String] = [dateText]
-        let org = context.displayOrgName.isEmpty
-            ? (AccountStore.shared.currentAccount?.orgName ?? "")
-            : context.displayOrgName
-        if !org.isEmpty { parts.append(org) }
+        var org = context.displayOrgName
+        if org.isEmpty {
+            org = AccountStore.shared.currentAccount?.orgName ?? ""
+        }
+        if org.isEmpty {
+            org = "未获取到单位信息"
+        }
+        parts.append(org)
         if !context.userName.isEmpty { parts.append(context.userName) }
         subLabel.text = parts.joined(separator: " · ")
 
