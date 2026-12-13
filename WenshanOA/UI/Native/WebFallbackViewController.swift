@@ -1,5 +1,6 @@
 import UIKit
 import WebKit
+import QuickLook
 
 /// 网页兜底：电脑版布局（WebView 固定 1920pt 宽，外层滚动容器缩放显示）
 final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
@@ -29,9 +30,34 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
     private var isConfiguring = false
     private var userZoomed = false
     private var downloadDestinations: [ObjectIdentifier: URL] = [:]
+    private var previewer: FilePreviewer?
 
     /// 详情页里点击标题走的是 WPS 控件，iOS 无法执行；
     /// 这里在能拿到 fileId 时补一个「下载正文」按钮，走 OA 自己的下载接口
+    private static let titleBridgeScript = """
+    (function () {
+      if (window.__oaTitleBridge) { return; }
+      window.__oaTitleBridge = true;
+      function rowIdFromLocation() {
+        var m = (location.search || '').match(/rowId=([^&]+)/i);
+        return m ? decodeURIComponent(m[1]) : null;
+      }
+      document.addEventListener('click', function (event) {
+        var target = event.target;
+        if (!target || !target.closest) { return; }
+        var hit = target.closest('#fTitle, [inf="fTitle"], .x-title, #title, .doc-title');
+        if (!hit) { return; }
+        var rowId = rowIdFromLocation();
+        if (!rowId) { return; }
+        event.preventDefault();
+        event.stopPropagation();
+        try {
+          window.webkit.messageHandlers.oaNativeDoc.postMessage({ rowId: rowId });
+        } catch (e) {}
+      }, true);
+    })();
+    """
+
     private static let downloadHelperScript = """
     (function () {
       function findFileId() {
@@ -129,6 +155,12 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
             injectionTime: .atDocumentEnd,
             forMainFrameOnly: false
         ))
+        controller.addUserScript(WKUserScript(
+            source: Self.titleBridgeScript,
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: false
+        ))
+        controller.add(ScriptMessageProxy(handler: self), name: "oaNativeDoc")
         configuration.userContentController = controller
 
         webView.customUserAgent = Self.desktopUserAgent
@@ -211,7 +243,7 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
         stack.distribution = .fill
         stack.translatesAutoresizingMaskIntoConstraints = false
         for button in [backButton, forwardButton, tabsButton, modeButton, zoomOutButton, zoomInButton, refreshButton] {
-            button.widthAnchor.constraint(equalToConstant: 64).isActive = true
+            button.widthAnchor.constraint(equalToConstant: 46).isActive = true
         }
 
         let scroller = UIScrollView()
@@ -252,16 +284,11 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
 
     private func configure(_ button: UIButton, title: String, symbol: String, highlighted: Bool = false) {
         var configuration = UIButton.Configuration.plain()
-        configuration.title = title
-        configuration.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 13))
-        configuration.imagePadding = 5
+        configuration.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 19, weight: .regular))
+        configuration.imagePadding = 0
         configuration.baseForegroundColor = highlighted ? Theme.brand : Theme.textSecondary
-        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var outgoing = incoming
-            outgoing.font = UIFont.systemFont(ofSize: 12)
-            return outgoing
-        }
         button.configuration = configuration
+        button.accessibilityLabel = title
     }
 
     // MARK: - 布局（只在这里设一次缩放，绝不在布局回调里递归）
@@ -566,5 +593,55 @@ extension WebFallbackViewController: WKDownloadDelegate {
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
         downloadDestinations.removeValue(forKey: ObjectIdentifier(download))
         setStatus("下载失败：\(error.localizedDescription)", isError: true)
+    }
+}
+
+
+extension WebFallbackViewController: WKScriptMessageHandler {
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "oaNativeDoc",
+              let body = message.body as? [String: Any],
+              let rowId = body["rowId"] as? String, !rowId.isEmpty else { return }
+        openDocumentNatively(rowId: rowId)
+    }
+
+    private func openDocumentNatively(rowId: String) {
+        guard let api = OASession.shared.api else {
+            setStatus("未登录，无法取正文", isError: true)
+            return
+        }
+        setStatus("正在获取正文…")
+        Task {
+            let stub = OADocItem(
+                id: rowId,
+                mainId: rowId,
+                title: "",
+                recvDate: nil,
+                sender: nil,
+                attachCount: 0,
+                fenLei: nil,
+                formName: nil,
+                state: nil
+            )
+            guard let document = try? await api.fetchMainDocument(item: stub) else {
+                await MainActor.run { self.setStatus("没有找到正文文件，可尝试下载附件", isError: true) }
+                return
+            }
+            do {
+                let file = try await api.downloadFile(attachment: document)
+                await MainActor.run {
+                    self.hideStatus()
+                    let previewer = FilePreviewer(url: file)
+                    self.previewer = previewer
+                    let controller = QLPreviewController()
+                    controller.dataSource = previewer
+                    self.present(controller, animated: true)
+                }
+            } catch {
+                await MainActor.run {
+                    self.setStatus("正文下载失败：\(error.localizedDescription)", isError: true)
+                }
+            }
+        }
     }
 }
