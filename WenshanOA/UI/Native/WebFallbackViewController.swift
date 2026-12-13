@@ -12,6 +12,9 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
     private let statusBar = UIView()
     private let statusLabel = UILabel()
 
+    private let backButton = UIButton(type: .system)
+    private let forwardButton = UIButton(type: .system)
+    private let tabsButton = UIButton(type: .system)
     private let modeButton = UIButton(type: .system)
     private let zoomOutButton = UIButton(type: .system)
     private let zoomInButton = UIButton(type: .system)
@@ -186,21 +189,44 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
         let hairline = HairlineView()
         bottomBar.addSubview(hairline)
 
+        configure(backButton, title: "返回", symbol: "chevron.backward")
+        configure(forwardButton, title: "前进", symbol: "chevron.forward")
+        configure(tabsButton, title: "标签", symbol: "square.on.square")
         configure(modeButton, title: isPCMode ? "电脑版" : "手机版", symbol: isPCMode ? "desktopcomputer" : "iphone", highlighted: isPCMode)
         configure(zoomOutButton, title: "缩小", symbol: "minus.magnifyingglass")
         configure(zoomInButton, title: "放大", symbol: "plus.magnifyingglass")
         configure(refreshButton, title: "刷新", symbol: "arrow.clockwise")
 
+        backButton.addTarget(self, action: #selector(goBack), for: .touchUpInside)
+        forwardButton.addTarget(self, action: #selector(goForward), for: .touchUpInside)
+        tabsButton.addTarget(self, action: #selector(showTabs), for: .touchUpInside)
         modeButton.addTarget(self, action: #selector(toggleMode), for: .touchUpInside)
         zoomOutButton.addTarget(self, action: #selector(zoomOut), for: .touchUpInside)
         zoomInButton.addTarget(self, action: #selector(zoomIn), for: .touchUpInside)
         refreshButton.addTarget(self, action: #selector(refresh), for: .touchUpInside)
 
-        let stack = UIStackView(arrangedSubviews: [modeButton, zoomOutButton, zoomInButton, refreshButton])
+        let stack = UIStackView(arrangedSubviews: [backButton, forwardButton, tabsButton, modeButton, zoomOutButton, zoomInButton, refreshButton])
         stack.axis = .horizontal
-        stack.distribution = .fillEqually
+        stack.spacing = 4
+        stack.distribution = .fill
         stack.translatesAutoresizingMaskIntoConstraints = false
-        bottomBar.addSubview(stack)
+        for button in [backButton, forwardButton, tabsButton, modeButton, zoomOutButton, zoomInButton, refreshButton] {
+            button.widthAnchor.constraint(equalToConstant: 64).isActive = true
+        }
+
+        let scroller = UIScrollView()
+        scroller.showsHorizontalScrollIndicator = false
+        scroller.translatesAutoresizingMaskIntoConstraints = false
+        scroller.addSubview(stack)
+        bottomBar.addSubview(scroller)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: scroller.contentLayoutGuide.leadingAnchor, constant: 6),
+            stack.trailingAnchor.constraint(equalTo: scroller.contentLayoutGuide.trailingAnchor, constant: -6),
+            stack.topAnchor.constraint(equalTo: scroller.contentLayoutGuide.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: scroller.contentLayoutGuide.bottomAnchor),
+            stack.heightAnchor.constraint(equalTo: scroller.frameLayoutGuide.heightAnchor),
+            stack.widthAnchor.constraint(greaterThanOrEqualTo: scroller.frameLayoutGuide.widthAnchor, constant: -12),
+        ])
 
         NSLayoutConstraint.activate([
             outer.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
@@ -217,10 +243,10 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
             hairline.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor),
             hairline.topAnchor.constraint(equalTo: bottomBar.topAnchor),
 
-            stack.topAnchor.constraint(equalTo: bottomBar.topAnchor, constant: 10),
-            stack.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor, constant: 8),
-            stack.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor, constant: -8),
-            stack.heightAnchor.constraint(equalToConstant: 40),
+            scroller.topAnchor.constraint(equalTo: bottomBar.topAnchor, constant: 10),
+            scroller.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor),
+            scroller.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor),
+            scroller.heightAnchor.constraint(equalToConstant: 40),
         ])
     }
 
@@ -290,6 +316,87 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
     }
 
     // MARK: - 操作
+
+    private func updateNavButtons() {
+        backButton.isEnabled = webView.canGoBack
+        forwardButton.isEnabled = webView.canGoForward
+        backButton.alpha = webView.canGoBack ? 1 : 0.35
+        forwardButton.alpha = webView.canGoForward ? 1 : 0.35
+    }
+
+    @objc private func goBack() {
+        guard webView.canGoBack else { return }
+        Haptics.tap()
+        webView.goBack()
+    }
+
+    @objc private func goForward() {
+        guard webView.canGoForward else { return }
+        Haptics.tap()
+        webView.goForward()
+    }
+
+    @objc private func showTabs() {
+        Haptics.tap()
+        let script = """
+        (function () {
+          try {
+            var out = [];
+            var nodes = document.querySelectorAll('#nav-tabs-main > li, #nav-tabs > li');
+            for (var i = 0; i < nodes.length; i++) {
+              var li = nodes[i];
+              var t = li.getAttribute('title');
+              if (!t) { var a = li.querySelector('lable,label,a'); t = a ? (a.textContent || '').trim() : ''; }
+              out.push({
+                id: li.id || '',
+                title: (t || '未命名').trim(),
+                active: (li.className || '').indexOf('active') > -1,
+                closable: li.getAttribute('closable') === 'true'
+              });
+            }
+            return JSON.stringify(out);
+          } catch (e) { return '[]'; }
+        })();
+        """
+        webView.evaluateJavaScript(script) { [weak self] value, _ in
+            guard let self else { return }
+            guard let json = value as? String,
+                  let data = json.data(using: .utf8),
+                  let tabs = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+                  !tabs.isEmpty else {
+                let alert = UIAlertController(title: "标签", message: "当前页面没有可切换的标签（可能还没打开门户）", preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "好", style: .cancel))
+                self.present(alert, animated: true)
+                return
+            }
+            let sheet = UIAlertController(title: "门户标签", message: nil, preferredStyle: .actionSheet)
+            for tab in tabs {
+                let id = (tab["id"] as? String) ?? ""
+                let title = (tab["title"] as? String) ?? "未命名"
+                let active = (tab["active"] as? Bool) ?? false
+                sheet.addAction(UIAlertAction(title: (active ? "✓ " : "") + title, style: .default) { [weak self] _ in
+                    guard let self else { return }
+                    let escaped = id.replacingOccurrences(of: "'", with: "\\'")
+                    self.webView.evaluateJavaScript("try { as.tabs.show('\(escaped)'); } catch (e) {}", completionHandler: nil)
+                })
+            }
+            if let current = tabs.first(where: { ($0["active"] as? Bool) == true }),
+               (current["closable"] as? Bool) == true {
+                let currentID = (current["id"] as? String) ?? ""
+                sheet.addAction(UIAlertAction(title: "关闭当前标签", style: .destructive) { [weak self] _ in
+                    guard let self else { return }
+                    let escaped = currentID.replacingOccurrences(of: "'", with: "\\'")
+                    self.webView.evaluateJavaScript("try { as.tabs.close('\(escaped)'); } catch (e) {}", completionHandler: nil)
+                })
+            }
+            sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+            if let popover = sheet.popoverPresentationController {
+                popover.sourceView = self.tabsButton
+                popover.sourceRect = self.tabsButton.bounds
+            }
+            self.present(sheet, animated: true)
+        }
+    }
 
     @objc private func toggleMode() {
         isPCMode.toggle()
@@ -374,11 +481,13 @@ extension WebFallbackViewController: WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         setStatus("正在载入…")
+        updateNavButtons()
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         setStatus("已载入")
         hideStatus()
+        updateNavButtons()
         webView.evaluateJavaScript("document.body ? document.body.innerText.trim().length : 0") { [weak self] value, _ in
             let length = (value as? NSNumber)?.intValue ?? 0
             if length < 4 {
