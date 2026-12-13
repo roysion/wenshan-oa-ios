@@ -25,6 +25,44 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
     private var appliedHeight: CGFloat = 0
     private var isConfiguring = false
     private var userZoomed = false
+    private var downloadDestinations: [ObjectIdentifier: URL] = [:]
+
+    /// 详情页里点击标题走的是 WPS 控件，iOS 无法执行；
+    /// 这里在能拿到 fileId 时补一个「下载正文」按钮，走 OA 自己的下载接口
+    private static let downloadHelperScript = """
+    (function () {
+      function findFileId() {
+        try {
+          if (window.mainData && typeof window.mainData.getValue === 'function') {
+            var id = window.mainData.getValue('fileId');
+            if (id) { return id; }
+          }
+        } catch (e) {}
+        var anchors = document.querySelectorAll('a[href*="docDownloadAction"]');
+        for (var i = 0; i < anchors.length; i++) {
+          var m = (anchors[i].getAttribute('href') || '').match(/fileId=([^&]+)/);
+          if (m) { return decodeURIComponent(m[1]); }
+        }
+        return null;
+      }
+      function attach() {
+        var id = findFileId();
+        if (!id) { return; }
+        if (document.getElementById('__oa_dl__')) { return; }
+        if (!document.body) { return; }
+        var a = document.createElement('a');
+        a.id = '__oa_dl__';
+        a.textContent = '下载正文';
+        a.href = '/bsys/document/docDownloadAction?fileId=' + encodeURIComponent(id);
+        a.style.cssText = 'position:fixed;right:18px;bottom:90px;z-index:2147483000;' +
+          'background:#047cda;color:#fff;padding:10px 16px;border-radius:20px;' +
+          'font-size:15px;text-decoration:none;box-shadow:0 3px 10px rgba(0,0,0,.28)';
+        document.body.appendChild(a);
+      }
+      attach();
+      setInterval(attach, 1500);
+    })();
+    """
 
     private static let desktopUserAgent =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
@@ -82,6 +120,14 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
         webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = self
         webView.uiDelegate = self
+        let controller = WKUserContentController()
+        controller.addUserScript(WKUserScript(
+            source: Self.downloadHelperScript,
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: false
+        ))
+        configuration.userContentController = controller
+
         webView.customUserAgent = Self.desktopUserAgent
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.scrollView.bounces = true
@@ -304,6 +350,28 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
 }
 
 extension WebFallbackViewController: WKNavigationDelegate, WKUIDelegate {
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationResponse: WKNavigationResponse,
+        decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+    ) {
+        let disposition = (navigationResponse.response as? HTTPURLResponse)?
+            .value(forHTTPHeaderField: "Content-Disposition")?.lowercased() ?? ""
+        if !navigationResponse.canShowMIMEType || disposition.contains("attachment") {
+            decisionHandler(.download)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         setStatus("正在载入…")
     }
@@ -343,5 +411,51 @@ extension WebFallbackViewController: WKNavigationDelegate, WKUIDelegate {
             webView.load(URLRequest(url: url))
         }
         return nil
+    }
+}
+
+
+extension WebFallbackViewController: WKDownloadDelegate {
+    func download(
+        _ download: WKDownload,
+        decideDestinationUsing response: URLResponse,
+        suggestedFilename: String,
+        completionHandler: @escaping (URL?) -> Void
+    ) {
+        DownloadsStorage.ensureDirectory()
+        guard let directory = DownloadsStorage.directoryURL else {
+            completionHandler(nil)
+            return
+        }
+        let name = suggestedFilename.isEmpty
+            ? "download-\(Int(Date().timeIntervalSince1970)).bin"
+            : suggestedFilename
+        var destination = directory.appendingPathComponent(name)
+        if FileManager.default.fileExists(atPath: destination.path) {
+            let base = destination.deletingPathExtension().lastPathComponent
+            let ext = destination.pathExtension
+            let stamp = Int(Date().timeIntervalSince1970)
+            destination = directory.appendingPathComponent(ext.isEmpty ? "\(base)-\(stamp)" : "\(base)-\(stamp).\(ext)")
+        }
+        downloadDestinations[ObjectIdentifier(download)] = destination
+        setStatus("正在下载 \(name)…")
+        completionHandler(destination)
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let file = downloadDestinations.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        setStatus("下载完成")
+        hideStatus()
+        let activity = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+        if let popover = activity.popoverPresentationController {
+            popover.sourceView = view
+            popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+        }
+        present(activity, animated: true)
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        downloadDestinations.removeValue(forKey: ObjectIdentifier(download))
+        setStatus("下载失败：\(error.localizedDescription)", isError: true)
     }
 }
