@@ -46,6 +46,19 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
         var target = event.target;
         if (!target || !target.closest) { return; }
         var hit = target.closest('#fTitle, [inf="fTitle"], .x-title, #title, .doc-title');
+        if (!hit) {
+          var node = target;
+          var depth = 0;
+          while (node && depth < 6) {
+            var inline = node.getAttribute ? (node.getAttribute('onclick') || '') : '';
+            if (inline.indexOf('Wps') > -1 || inline.indexOf('viewDoc') > -1 || inline.indexOf('openDoc') > -1) {
+              hit = node;
+              break;
+            }
+            node = node.parentElement;
+            depth++;
+          }
+        }
         if (!hit) { return; }
         var rowId = rowIdFromLocation();
         if (!rowId) { return; }
@@ -115,6 +128,13 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
         view.backgroundColor = Theme.background
         title = "完整功能"
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .close, target: self, action: #selector(closeSelf))
+        navigationItem.leftBarButtonItem = UIBarButtonItem(
+            image: UIImage(systemName: "doc.richtext"),
+            style: .plain,
+            target: self,
+            action: #selector(openCurrentDocument)
+        )
+        navigationItem.leftBarButtonItem?.accessibilityLabel = "打开当前公文正文"
         buildWebView()
         buildStatusBar()
         buildBottomBar()
@@ -466,6 +486,40 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
         webView.reload()
     }
 
+    @objc private func openCurrentDocument() {
+        Haptics.tap()
+        let script = """
+        (function () {
+          try {
+            var active = document.querySelector('#tab-content .tab-pane.active iframe');
+            var any = document.querySelector('#tab-content iframe');
+            var frame = active || any;
+            if (frame && frame.contentWindow && frame.contentWindow.location && frame.contentWindow.location.href) {
+              return frame.contentWindow.location.href;
+            }
+          } catch (e) {}
+          return location.href;
+        })();
+        """
+        webView.evaluateJavaScript(script) { [weak self] value, _ in
+            guard let self else { return }
+            let urlString = (value as? String) ?? self.webView.url?.absoluteString ?? ""
+            if let rowId = Self.rowId(from: urlString) {
+                self.openDocumentNatively(rowId: rowId)
+            } else {
+                self.setStatus("当前页面不是公文详情，请先点开一条公文", isError: true)
+            }
+        }
+    }
+
+    private static func rowId(from urlString: String) -> String? {
+        guard let range = urlString.range(of: "rowId=") else { return nil }
+        let rest = urlString[range.upperBound...]
+        let value = rest.split(separator: "&").first.map(String.init) ?? ""
+        let decoded = value.removingPercentEncoding ?? value
+        return decoded.isEmpty ? nil : decoded
+    }
+
     @objc private func closeSelf() {
         dismiss(animated: true)
     }
@@ -623,8 +677,14 @@ extension WebFallbackViewController: WKScriptMessageHandler {
                 formName: nil,
                 state: nil
             )
-            guard let document = try? await api.fetchMainDocument(item: stub) else {
-                await MainActor.run { self.setStatus("没有找到正文文件，可尝试下载附件", isError: true) }
+            var document = try? await api.fetchMainDocument(item: stub)
+            if document == nil {
+                // 有些公文把正文放在附件里，退而取第一条附件
+                let attachments = (try? await api.fetchAttachments(item: stub)) ?? []
+                document = attachments.first
+            }
+            guard let document else {
+                await MainActor.run { self.setStatus("这条公文没有可取的文件（可在列表里下载附件）", isError: true) }
                 return
             }
             do {
