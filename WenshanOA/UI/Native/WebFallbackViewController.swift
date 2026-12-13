@@ -19,6 +19,7 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
     private let bottomBar = UIView()
 
     private let desktopWidth: CGFloat = 1920
+    private let desktopHeight: CGFloat = 1080
     private var isPCMode = true
     private var appliedWidth: CGFloat = 0
     private var appliedHeight: CGFloat = 0
@@ -199,16 +200,17 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
         defer { isConfiguring = false }
 
         if isPCMode {
-            let fit = max(0.05, width / desktopWidth)
-            outer.minimumZoomScale = max(0.03, fit * 0.8)
-            outer.maximumZoomScale = max(3, fit * 10)
+            // 给页面一个标准桌面视口 1920x1080，页面里的 JS 才能算对布局
+            webView.frame = CGRect(x: 0, y: 0, width: desktopWidth, height: desktopHeight)
 
-            webView.frame = CGRect(x: 0, y: 0, width: desktopWidth, height: max(height / fit, height))
+            let fit = max(0.05, min(width / desktopWidth, height / desktopHeight))
+            outer.minimumZoomScale = max(0.03, fit * 0.8)
+            outer.maximumZoomScale = max(3, fit * 12)
             if resetZoom || !userZoomed {
                 userZoomed = false
                 outer.zoomScale = fit
             }
-            outer.contentSize = CGSize(width: desktopWidth * outer.zoomScale, height: height)
+            centerContent()
         } else {
             outer.minimumZoomScale = 1
             outer.maximumZoomScale = 1
@@ -218,20 +220,23 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
         }
     }
 
+    /// 缩放后把画布居中
+    private func centerContent() {
+        let scaledWidth = desktopWidth * outer.zoomScale
+        let scaledHeight = desktopHeight * outer.zoomScale
+        outer.contentSize = CGSize(width: scaledWidth, height: scaledHeight)
+        let insetX = max(0, (outer.bounds.width - scaledWidth) / 2)
+        let insetY = max(0, (outer.bounds.height - scaledHeight) / 2)
+        outer.contentInset = UIEdgeInsets(top: insetY, left: insetX, bottom: insetY, right: insetX)
+    }
+
     func viewForZooming(in scrollView: UIScrollView) -> UIView? {
         isPCMode ? webView : nil
     }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         guard isPCMode, !isConfiguring else { return }
-        let width = outer.bounds.width
-        let height = outer.bounds.height
-        guard width > 50, height > 50 else { return }
-        isConfiguring = true
-        defer { isConfiguring = false }
-        let scale = max(scrollView.zoomScale, 0.03)
-        webView.frame = CGRect(x: 0, y: 0, width: desktopWidth, height: max(height / scale, height))
-        scrollView.contentSize = CGSize(width: desktopWidth * scale, height: height)
+        centerContent()
     }
 
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
