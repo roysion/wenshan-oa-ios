@@ -1,14 +1,16 @@
 import UIKit
 import WebKit
 
-/// 网页兜底：强制以电脑版布局渲染（1920pt 宽的页面 + 外层可缩放移动）
+/// 网页兜底：电脑版布局（WebView 固定 1920pt 宽，外层滚动容器缩放显示）
 final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
     private let startURL: URL
 
     private let outer = UIScrollView()
     private var webView: WKWebView!
-    private var contentObserver: NSKeyValueObservation?
-    private var userZoomed = false
+    private var progressObserver: NSKeyValueObservation?
+
+    private let statusBar = UIView()
+    private let statusLabel = UILabel()
 
     private let modeButton = UIButton(type: .system)
     private let zoomOutButton = UIButton(type: .system)
@@ -16,9 +18,12 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
     private let refreshButton = UIButton(type: .system)
     private let bottomBar = UIView()
 
-    /// 电脑版渲染宽度（CSS px）
     private let desktopWidth: CGFloat = 1920
     private var isPCMode = true
+    private var appliedWidth: CGFloat = 0
+    private var appliedHeight: CGFloat = 0
+    private var isConfiguring = false
+    private var userZoomed = false
 
     private static let desktopUserAgent =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
@@ -34,7 +39,7 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
     }
 
     deinit {
-        contentObserver?.invalidate()
+        progressObserver?.invalidate()
     }
 
     override func viewDidLoad() {
@@ -42,10 +47,10 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
         view.backgroundColor = Theme.background
         title = "完整功能"
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .close, target: self, action: #selector(closeSelf))
-        buildScrollContainer()
         buildWebView()
+        buildStatusBar()
         buildBottomBar()
-        applyLayout()
+        setStatus("正在载入…")
         CookieBridge.syncToWebKit { [weak self] in
             guard let self else { return }
             self.webView.load(URLRequest(url: self.startURL))
@@ -54,26 +59,16 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if abs(outer.bounds.width - lastLayoutWidth) > 0.5 {
-            userZoomed = false
-        }
-        applyLayout()
+        let width = outer.bounds.width
+        let height = outer.bounds.height
+        guard width > 50, height > 50 else { return }
+        guard abs(width - appliedWidth) > 0.5 || abs(height - appliedHeight) > 0.5 else { return }
+        appliedWidth = width
+        appliedHeight = height
+        configureLayout(width: width, height: height, resetZoom: true)
     }
 
     // MARK: - 构建
-
-    private func buildScrollContainer() {
-        outer.delegate = self
-        outer.bouncesZoom = true
-        outer.alwaysBounceVertical = true
-        outer.alwaysBounceHorizontal = true
-        outer.showsVerticalScrollIndicator = true
-        outer.showsHorizontalScrollIndicator = true
-        outer.backgroundColor = Theme.background
-        outer.translatesAutoresizingMaskIntoConstraints = false
-        outer.contentInsetAdjustmentBehavior = .never
-        view.addSubview(outer)
-    }
 
     private func buildWebView() {
         let configuration = WKWebViewConfiguration()
@@ -86,17 +81,54 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
         webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = self
         webView.uiDelegate = self
-        webView.allowsLinkPreview = true
         webView.customUserAgent = Self.desktopUserAgent
-        webView.scrollView.isScrollEnabled = false
-        webView.scrollView.bounces = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
-        outer.addSubview(webView)
+        webView.scrollView.bounces = true
 
-        contentObserver = webView.scrollView.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
-            // 纵向滚动由页面自己处理，这里不需要重排
-            _ = self
+        outer.delegate = self
+        outer.bouncesZoom = true
+        outer.alwaysBounceVertical = true
+        outer.alwaysBounceHorizontal = true
+        outer.showsVerticalScrollIndicator = true
+        outer.showsHorizontalScrollIndicator = true
+        outer.backgroundColor = Theme.background
+        outer.contentInsetAdjustmentBehavior = .never
+        outer.translatesAutoresizingMaskIntoConstraints = false
+        outer.addSubview(webView)
+        view.addSubview(outer)
+
+        progressObserver = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] webView, _ in
+            DispatchQueue.main.async {
+                let progress = Int(webView.estimatedProgress * 100)
+                if progress < 100 {
+                    self?.setStatus("正在载入… \(progress)%")
+                }
+            }
         }
+    }
+
+    private func buildStatusBar() {
+        statusBar.backgroundColor = Theme.text.withAlphaComponent(0.75)
+        statusBar.layer.cornerRadius = 8
+        statusBar.isHidden = true
+        statusBar.translatesAutoresizingMaskIntoConstraints = false
+
+        statusLabel.font = .systemFont(ofSize: 12)
+        statusLabel.textColor = .white
+        statusLabel.numberOfLines = 2
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        statusBar.addSubview(statusLabel)
+        view.addSubview(statusBar)
+        NSLayoutConstraint.activate([
+            statusBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            statusBar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
+            statusBar.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -12),
+            statusLabel.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor, constant: 10),
+            statusLabel.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor, constant: -10),
+            statusLabel.topAnchor.constraint(equalTo: statusBar.topAnchor, constant: 6),
+            statusLabel.bottomAnchor.constraint(equalTo: statusBar.bottomAnchor, constant: -6),
+        ])
     }
 
     private func buildBottomBar() {
@@ -159,53 +191,31 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
         button.configuration = configuration
     }
 
-    // MARK: - 布局
+    // MARK: - 布局（只在这里设一次缩放，绝不在布局回调里递归）
 
-    /// 电脑版：WebView 固定 1920 宽，外层滚动容器缩放显示；手机版：WebView 与应用同宽、自己滚动
-    private var lastLayoutWidth: CGFloat = 0
-    private var isAdjusting = false
-
-    private func applyLayout(force: Bool = false) {
-        let containerWidth = outer.bounds.width
-        let containerHeight = outer.bounds.height
-        // 布局尚未完成时不要设缩放，否则会缩成 0 变成白屏
-        guard containerWidth > 50, containerHeight > 50 else { return }
+    private func configureLayout(width: CGFloat, height: CGFloat, resetZoom: Bool) {
+        guard !isConfiguring, width > 50, height > 50 else { return }
+        isConfiguring = true
+        defer { isConfiguring = false }
 
         if isPCMode {
-            let widthChanged = abs(containerWidth - lastLayoutWidth) > 0.5
-            lastLayoutWidth = containerWidth
+            let fit = max(0.05, width / desktopWidth)
+            outer.minimumZoomScale = max(0.03, fit * 0.8)
+            outer.maximumZoomScale = max(3, fit * 10)
 
-            let fitScale = max(0.05, containerWidth / desktopWidth)
-            outer.minimumZoomScale = max(0.03, fitScale * 0.8)
-            outer.maximumZoomScale = max(2.5, fitScale * 10)
-
-            if force || widthChanged || !userZoomed {
+            webView.frame = CGRect(x: 0, y: 0, width: desktopWidth, height: max(height / fit, height))
+            if resetZoom || !userZoomed {
                 userZoomed = false
-                outer.setZoomScale(fitScale, animated: false)
+                outer.zoomScale = fit
             }
-            applyPCLayout(containerWidth: containerWidth, containerHeight: containerHeight)
+            outer.contentSize = CGSize(width: desktopWidth * outer.zoomScale, height: height)
         } else {
-            lastLayoutWidth = containerWidth
-            webView.scrollView.isScrollEnabled = true
-            webView.frame = CGRect(x: 0, y: 0, width: containerWidth, height: containerHeight)
-            outer.setZoomScale(1.0, animated: false)
-            outer.contentSize = CGSize(width: containerWidth, height: containerHeight)
+            outer.minimumZoomScale = 1
+            outer.maximumZoomScale = 1
+            webView.frame = CGRect(x: 0, y: 0, width: width, height: height)
+            outer.zoomScale = 1
+            outer.contentSize = CGSize(width: width, height: height)
         }
-    }
-
-    /// 电脑版：WebView 固定 1920 宽，高度 = 可视高度 / 缩放比例；
-    /// 外层只负责横向平移与缩放，纵向滚动仍交给页面自己
-    private func applyPCLayout(containerWidth: CGFloat, containerHeight: CGFloat) {
-        guard !isAdjusting else { return }
-        isAdjusting = true
-        defer { isAdjusting = false }
-
-        let fitScale = max(0.05, containerWidth / desktopWidth)
-        let scale = max(outer.zoomScale, max(0.03, fitScale * 0.8))
-        let viewHeight = max(containerHeight / scale, containerHeight)
-        webView.scrollView.isScrollEnabled = true
-        webView.frame = CGRect(x: 0, y: 0, width: desktopWidth, height: viewHeight)
-        outer.contentSize = CGSize(width: desktopWidth * scale, height: containerHeight)
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? {
@@ -213,16 +223,27 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
     }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
-        guard isPCMode else { return }
-        applyPCLayout(containerWidth: max(outer.bounds.width, 1), containerHeight: max(outer.bounds.height, 1))
+        guard isPCMode, !isConfiguring else { return }
+        let width = outer.bounds.width
+        let height = outer.bounds.height
+        guard width > 50, height > 50 else { return }
+        isConfiguring = true
+        defer { isConfiguring = false }
+        let scale = max(scrollView.zoomScale, 0.03)
+        webView.frame = CGRect(x: 0, y: 0, width: desktopWidth, height: max(height / scale, height))
+        scrollView.contentSize = CGSize(width: desktopWidth * scale, height: height)
+    }
+
+    func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+        userZoomed = true
     }
 
     // MARK: - 操作
 
     @objc private func toggleMode() {
         isPCMode.toggle()
-        Haptics.tap()
         userZoomed = false
+        Haptics.tap()
         webView.customUserAgent = isPCMode ? Self.desktopUserAgent : nil
 
         var configuration = modeButton.configuration
@@ -234,10 +255,9 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
         configuration?.baseForegroundColor = isPCMode ? Theme.brand : Theme.textSecondary
         modeButton.configuration = configuration
 
-        if isPCMode {
-            outer.setZoomScale(1.0, animated: false)
-        }
-        applyLayout()
+        appliedWidth = 0
+        appliedHeight = 0
+        configureLayout(width: outer.bounds.width, height: outer.bounds.height, resetZoom: true)
 
         var request = URLRequest(url: webView.url ?? startURL)
         request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -257,39 +277,55 @@ final class WebFallbackViewController: UIViewController, UIScrollViewDelegate {
     }
 
     @objc private func refresh() {
+        setStatus("正在载入…")
         webView.reload()
-    }
-
-    func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
-        userZoomed = true
     }
 
     @objc private func closeSelf() {
         dismiss(animated: true)
     }
+
+    private func setStatus(_ text: String, isError: Bool = false) {
+        statusLabel.text = text
+        statusBar.backgroundColor = (isError ? Theme.danger : Theme.text).withAlphaComponent(0.8)
+        statusBar.isHidden = false
+    }
+
+    private func hideStatus(delay: TimeInterval = 1.2) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            self?.statusBar.isHidden = true
+        }
+    }
 }
 
 extension WebFallbackViewController: WKNavigationDelegate, WKUIDelegate {
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        setStatus("正在载入…")
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        applyLayout(force: true)
-        // 空白检测：3 秒后如果页面几乎没有内容，给出提示
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-            guard let self, self.isPCMode else { return }
-            webView.evaluateJavaScript("document.body ? document.body.innerText.trim().length : 0") { value, _ in
-                let length = (value as? NSNumber)?.intValue ?? 0
-                if length < 4 {
-                    self.showBlankHint()
-                }
+        setStatus("已载入")
+        hideStatus()
+        webView.evaluateJavaScript("document.body ? document.body.innerText.trim().length : 0") { [weak self] value, _ in
+            let length = (value as? NSNumber)?.intValue ?? 0
+            if length < 4 {
+                self?.setStatus("页面内容为空（可切到手机版试试）", isError: true)
             }
         }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        showLoadError(error)
+        report(error)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        showLoadError(error)
+        report(error)
+    }
+
+    private func report(_ error: Error) {
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain, nsError.code == NSURLErrorCancelled { return }
+        setStatus("加载失败：\(error.localizedDescription)", isError: true)
     }
 
     func webView(
@@ -302,41 +338,5 @@ extension WebFallbackViewController: WKNavigationDelegate, WKUIDelegate {
             webView.load(URLRequest(url: url))
         }
         return nil
-    }
-}
-
-
-extension WebFallbackViewController {
-    private func showBlankHint() {
-        guard presentedViewController == nil else { return }
-        let alert = UIAlertController(
-            title: "页面显示为空",
-            message: "电脑版布局下没取到内容，可以试试手机版，或重新加载。",
-            preferredStyle: .alert
-        )
-        alert.addAction(UIAlertAction(title: "切到手机版", style: .default) { [weak self] _ in
-            self?.toggleMode()
-        })
-        alert.addAction(UIAlertAction(title: "重新加载", style: .default) { [weak self] _ in
-            self?.webView.reload()
-        })
-        alert.addAction(UIAlertAction(title: "关闭", style: .cancel))
-        present(alert, animated: true)
-    }
-
-    private func showLoadError(_ error: Error) {
-        let nsError = error as NSError
-        if nsError.domain == NSURLErrorDomain, nsError.code == NSURLErrorCancelled { return }
-        guard presentedViewController == nil else { return }
-        let alert = UIAlertController(
-            title: "页面加载失败",
-            message: error.localizedDescription,
-            preferredStyle: .alert
-        )
-        alert.addAction(UIAlertAction(title: "重试", style: .default) { [weak self] _ in
-            self?.webView.reload()
-        })
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        present(alert, animated: true)
     }
 }
