@@ -359,11 +359,8 @@ final class LoginViewController: UIViewController {
     // MARK: - 状态
 
     private func restoreState() {
-        // 旧版本用全局密码做过 Face ID 填充，会跨账号串号：这里清掉
-        if !AppSettings.shared.savedPassword.isEmpty {
-            AppSettings.shared.savedPassword = ""
-            AppSettings.shared.biometricsEnabled = false
-        }
+        // 旧版本的全局密码先迁移到当前账号再清掉
+        AccountStore.shared.migrateLegacyPasswordIfNeeded()
         let settings = AppSettings.shared
 
         // 优先后台最后使用的账号 + 该账号保存的密码
@@ -576,23 +573,6 @@ final class LoginViewController: UIViewController {
                 )
                 let settings = AppSettings.shared
                 settings.username = username
-                if let account = AccountStore.shared.currentAccount, account.username == username {
-                    AccountStore.shared.savePassword(password, for: account)
-                }
-                if let account = AccountStore.shared.currentAccount, account.username == username {
-                    if rememberSwitch.isOn {
-                        AccountStore.shared.savePassword(password, for: account)
-                    } else {
-                        KeychainStore.setString(
-                            "",
-                            rawKey: AccountStore.shared.passwordKey(
-                                username: account.username,
-                                host: account.host,
-                                port: account.port
-                            )
-                        )
-                    }
-                }
                 guard let base = ProxyManager.shared.baseURL else {
                     throw OALoginError.network("本地代理已断开")
                 }
@@ -610,7 +590,11 @@ final class LoginViewController: UIViewController {
                             host: settings.server.host,
                             port: settings.server.port
                         )
-                        AccountStore.shared.savePassword(password, for: account)
+                        if rememberSwitch.isOn {
+                            AccountStore.shared.savePassword(password, for: account)
+                        } else {
+                            AccountStore.shared.removePassword(for: account)
+                        }
                     }
                 }
                 RootCoordinator.shared.showWorkspace(baseURL: base, sessionID: sessionID)

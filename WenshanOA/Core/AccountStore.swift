@@ -145,14 +145,24 @@ final class AccountStore {
         return account(for: currentID)
     }
 
-    /// 账号密码单独存钥匙串（每个账号一套，支持多服务器）
+    /// 账号密码存钥匙串：精确 key（账号@IP:端口）+ 用户名级兜底 key
+    /// 切换内外网地址时端口会变，用户名级兜底能保证密码仍能取到
     func savePassword(_ password: String, for account: OAAccount) {
+        guard !password.isEmpty else { return }
         KeychainStore.setString(password, rawKey: passwordKey(account))
+        KeychainStore.setString(password, rawKey: userPasswordKey(account.username))
     }
 
     func password(for account: OAAccount) -> String? {
-        let value = KeychainStore.string(rawKey: passwordKey(account)) ?? ""
-        return value.isEmpty ? nil : value
+        let exact = KeychainStore.string(rawKey: passwordKey(account)) ?? ""
+        if !exact.isEmpty { return exact }
+        let byUser = KeychainStore.string(rawKey: userPasswordKey(account.username)) ?? ""
+        return byUser.isEmpty ? nil : byUser
+    }
+
+    func removePassword(for account: OAAccount) {
+        KeychainStore.setString("", rawKey: passwordKey(account))
+        KeychainStore.setString("", rawKey: userPasswordKey(account.username))
     }
 
     func passwordKey(username: String, host: String, port: Int) -> String {
@@ -161,6 +171,22 @@ final class AccountStore {
 
     private func passwordKey(_ account: OAAccount) -> String {
         passwordKey(username: account.username, host: account.host, port: account.port)
+    }
+
+    private func userPasswordKey(_ username: String) -> String {
+        "oa.password.user.\(username)"
+    }
+
+    /// 把旧版本的全局密码迁移到当前账号，然后清掉旧值
+    func migrateLegacyPasswordIfNeeded() {
+        let legacy = AppSettings.shared.savedPassword
+        if !legacy.isEmpty {
+            if let account = currentAccount, password(for: account) == nil {
+                savePassword(legacy, for: account)
+            }
+            AppSettings.shared.savedPassword = ""
+            AppSettings.shared.biometricsEnabled = false
+        }
     }
 
     private func persist() {
