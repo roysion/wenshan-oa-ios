@@ -54,6 +54,7 @@ final class DiagnosticsViewController: UIViewController {
             ("部门名 currentDeptName", context.deptName.isEmpty ? "—" : context.deptName),
             ("机构全路径", context.orgName.isEmpty ? "—" : context.orgName),
             ("门户显示单位", context.displayOrgName.isEmpty ? "未获取" : context.displayOrgName),
+            ("最近日志", OALog.recent(25)),
         ]
         tableView.reloadData()
     }
@@ -81,7 +82,7 @@ extension DiagnosticsViewController: UITableViewDataSource, UITableViewDelegate 
         content.secondaryText = item.1
         content.secondaryTextProperties.font = .systemFont(ofSize: 14)
         content.secondaryTextProperties.color = Theme.text
-        content.secondaryTextProperties.numberOfLines = 3
+        content.secondaryTextProperties.numberOfLines = 12
         cell.contentConfiguration = content
         return cell
     }

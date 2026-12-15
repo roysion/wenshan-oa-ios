@@ -40,6 +40,24 @@ final class ProxyManager {
 
     private let group = MultiThreadedEventLoopGroup(numberOfThreads: 2)
     private var relay: LocalReverseProxy?
+    private var runningKey = ""
+
+    /// 当前配置指纹：服务器地址 + 代理模式与对应参数
+    private func configurationKey() -> String {
+        let settings = AppSettings.shared
+        let proxy = settings.proxy
+        let server = "\(settings.server.host):\(settings.server.port)"
+        switch proxy.mode {
+        case .direct:
+            return "direct|\(server)"
+        case .socks5:
+            return "socks5|\(server)|\(proxy.socksHost):\(proxy.socksPort):\(proxy.socksUsername)"
+        case .http:
+            return "http|\(server)|\(proxy.httpHost):\(proxy.httpPort):\(proxy.httpUsername)"
+        case .ssh:
+            return "ssh|\(server)|\(proxy.sshHost):\(proxy.sshPort):\(proxy.sshUsername):\(proxy.sshUsePrivateKey)"
+        }
+    }
 
     var baseURL: URL? {
         if case .running(let port) = state {
@@ -52,7 +70,7 @@ final class ProxyManager {
 
     @discardableResult
     func startIfNeeded() async throws -> URL {
-        if let url = baseURL { return url }
+        if let url = baseURL, runningKey == configurationKey() { return url }
         return try await start()
     }
 
@@ -76,6 +94,7 @@ final class ProxyManager {
                 try relay.start()
             }.value
             self.relay = relay
+            self.runningKey = configurationKey()
             state = .running(port: port)
             guard let url = URL(string: "http://127.0.0.1:\(port)") else {
                 throw DialerError.connectionFailed("本地代理地址生成失败")
@@ -91,6 +110,7 @@ final class ProxyManager {
     func stop() {
         relay?.stop()
         relay = nil
+        runningKey = ""
         if state != .stopped {
             state = .stopped
         }

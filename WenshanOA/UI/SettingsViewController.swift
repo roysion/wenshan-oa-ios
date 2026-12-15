@@ -321,50 +321,62 @@ final class SettingsViewController: UIViewController {
         server.port = port
         server.unitCode = autoUnit ? (unitCode.isEmpty ? AppSettings.shared.server.unitCode : unitCode) : unitCode
 
-        var config = ProxyConfig()
+        // 从已有配置出发，保留所有模式的连接信息（切换模式不会丢）
+        var config = AppSettings.shared.proxy
         config.mode = selectedMode
+
+        // 先把界面上可见的各类字段写回（各模式字段都随界面加载过）
+        let socksHost = (socksHostField.text ?? "").trimmingCharacters(in: .whitespaces)
+        let socksPort = Int((socksPortField.text ?? "").trimmingCharacters(in: .whitespaces))
+        let httpHost = (httpHostField.text ?? "").trimmingCharacters(in: .whitespaces)
+        let httpPort = Int((httpPortField.text ?? "").trimmingCharacters(in: .whitespaces))
+        let sshHost = (sshHostField.text ?? "").trimmingCharacters(in: .whitespaces)
+        let sshPort = Int((sshPortField.text ?? "").trimmingCharacters(in: .whitespaces))
+
+        if !socksHost.isEmpty { config.socksHost = socksHost }
+        if let socksPort, (1...65535).contains(socksPort) { config.socksPort = socksPort }
+        config.socksUsername = (socksUserField.text ?? "").trimmingCharacters(in: .whitespaces)
+        config.socksPassword = socksPasswordField.text ?? ""
+
+        if !httpHost.isEmpty { config.httpHost = httpHost }
+        if let httpPort, (1...65535).contains(httpPort) { config.httpPort = httpPort }
+        config.httpUsername = (httpUserField.text ?? "").trimmingCharacters(in: .whitespaces)
+        config.httpPassword = httpPasswordField.text ?? ""
+
+        if !sshHost.isEmpty { config.sshHost = sshHost }
+        if let sshPort, (1...65535).contains(sshPort) { config.sshPort = sshPort }
+        config.sshUsername = (sshUserField.text ?? "").trimmingCharacters(in: .whitespaces)
+        config.sshUsePrivateKey = sshKeySwitch.isOn
+        let privateKey = sshKeyTextView.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !privateKey.isEmpty { config.sshPrivateKey = privateKey }
+        let sshPassword = sshPasswordField.text ?? ""
+        if !sshPassword.isEmpty { config.sshPassword = sshPassword }
 
         switch selectedMode {
         case .direct:
             break
         case .socks5:
-            config.socksHost = (socksHostField.text ?? "").trimmingCharacters(in: .whitespaces)
-            config.socksPort = Int((socksPortField.text ?? "").trimmingCharacters(in: .whitespaces)) ?? 0
             guard !config.socksHost.isEmpty, (1...65535).contains(config.socksPort) else {
                 showAlert(title: "配置不完整", message: "请填写有效的 SOCKS5 地址和端口")
                 return nil
             }
-            config.socksUsername = (socksUserField.text ?? "").trimmingCharacters(in: .whitespaces)
-            config.socksPassword = socksPasswordField.text ?? ""
         case .http:
-            config.httpHost = (httpHostField.text ?? "").trimmingCharacters(in: .whitespaces)
-            config.httpPort = Int((httpPortField.text ?? "").trimmingCharacters(in: .whitespaces)) ?? 0
             guard !config.httpHost.isEmpty, (1...65535).contains(config.httpPort) else {
                 showAlert(title: "配置不完整", message: "请填写有效的 HTTP 代理地址和端口")
                 return nil
             }
-            config.httpUsername = (httpUserField.text ?? "").trimmingCharacters(in: .whitespaces)
-            config.httpPassword = httpPasswordField.text ?? ""
         case .ssh:
-            config.sshHost = (sshHostField.text ?? "").trimmingCharacters(in: .whitespaces)
-            config.sshPort = Int((sshPortField.text ?? "").trimmingCharacters(in: .whitespaces)) ?? 0
-            config.sshUsername = (sshUserField.text ?? "").trimmingCharacters(in: .whitespaces)
-            config.sshUsePrivateKey = sshKeySwitch.isOn
             guard !config.sshHost.isEmpty, (1...65535).contains(config.sshPort), !config.sshUsername.isEmpty else {
                 showAlert(title: "配置不完整", message: "请填写跳板机地址、端口和用户名")
                 return nil
             }
-            if sshKeySwitch.isOn {
-                config.sshPrivateKey = sshKeyTextView.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                if config.sshPrivateKey.isEmpty {
+            if config.sshUsePrivateKey {
+                guard !privateKey.isEmpty else {
                     showAlert(title: "配置不完整", message: "请粘贴私钥内容")
                     return nil
                 }
-                config.sshPassword = ""
             } else {
-                config.sshPassword = sshPasswordField.text ?? ""
-                config.sshPrivateKey = ""
-                guard !config.sshPassword.isEmpty else {
+                guard !sshPassword.isEmpty else {
                     showAlert(title: "配置不完整", message: "请填写跳板机登录密码")
                     return nil
                 }

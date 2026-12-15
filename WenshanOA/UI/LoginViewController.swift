@@ -242,6 +242,7 @@ final class LoginViewController: UIViewController {
         rememberLabel.textColor = Theme.textSecondary
         rememberSwitch.onTintColor = Theme.brand
         rememberSwitch.transform = CGAffineTransform(scaleX: 0.82, y: 0.82)
+        rememberSwitch.addTarget(self, action: #selector(rememberChanged), for: .valueChanged)
 
         let rememberRow = UIStackView(arrangedSubviews: [rememberLabel, UIView(), rememberSwitch])
         rememberRow.axis = .horizontal
@@ -269,6 +270,10 @@ final class LoginViewController: UIViewController {
         accountSwitchButton.translatesAutoresizingMaskIntoConstraints = false
         accountSwitchButton.addTarget(self, action: #selector(didTapAccountSwitch), for: .touchUpInside)
         accountSwitchButton.accessibilityLabel = "切换已保存的账号"
+    }
+
+    @objc private func rememberChanged() {
+        AppSettings.shared.rememberPassword = rememberSwitch.isOn
     }
 
     @objc private func didTapAccountSwitch() {
@@ -311,6 +316,7 @@ final class LoginViewController: UIViewController {
         settings.server.port = account.port
         // 机构码跟着服务器走，避免把上一台服务器的机构码带过去
         settings.server.unitCode = AppSettings.shared.cachedUnitCode(host: account.host, port: account.port) ?? ""
+        OALog.log("switch account -> \(account.username)@\(account.host):\(account.port) cachedUnitCode=\(settings.server.unitCode.isEmpty ? "无" : settings.server.unitCode)")
         detectedUnitCode = settings.server.unitCode
         refreshServerLabel()
 
@@ -377,8 +383,7 @@ final class LoginViewController: UIViewController {
             usernameField.text = settings.username
         }
         if settings.autoUnitCode == false { detectedUnitCode = settings.server.unitCode }
-        rememberSwitch.isOn = AccountStore.shared.currentAccount
-            .flatMap { AccountStore.shared.password(for: $0) } != nil
+        rememberSwitch.isOn = settings.rememberPassword
 
         if let message = initialMessage, !message.isEmpty {
             showMessage(message, color: Theme.warning)
@@ -460,6 +465,7 @@ final class LoginViewController: UIViewController {
         refreshProxyStatus()
         do {
             let base = try await ProxyManager.shared.startIfNeeded()
+            OALog.log("local proxy base=\(base.absoluteString) origin=\(AppSettings.shared.server.host):\(AppSettings.shared.server.port) mode=\(AppSettings.shared.proxy.mode.rawValue)")
             refreshProxyStatus()
             let client = OALoginClient(baseURL: base)
             loginClient = client
@@ -581,6 +587,7 @@ final class LoginViewController: UIViewController {
                         port: AppSettings.shared.server.port
                     )
                 }
+                OALog.log("login submit user=\(username) server=\(AppSettings.shared.server.host):\(AppSettings.shared.server.port) unitCode=\(unitCode) auto=\(AppSettings.shared.autoUnitCode)")
                 let sessionID = try await client.login(
                     username: username,
                     password: password,
@@ -606,6 +613,7 @@ final class LoginViewController: UIViewController {
                             host: settings.server.host,
                             port: settings.server.port
                         )
+                        AppSettings.shared.rememberPassword = rememberSwitch.isOn
                         if rememberSwitch.isOn {
                             AccountStore.shared.savePassword(password, for: account)
                         } else {
@@ -616,6 +624,7 @@ final class LoginViewController: UIViewController {
                 RootCoordinator.shared.showWorkspace(baseURL: base, sessionID: sessionID)
             } catch {
                 var message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                OALog.log("login failed: \(message)")
                 // 机构码与服务器不匹配（例如从 7063 切到 7083）：清掉缓存并重新识别
                 if message.contains("组织机构") || message.contains("机构分组编码") {
                     let server = AppSettings.shared.server
@@ -623,7 +632,10 @@ final class LoginViewController: UIViewController {
                     detectedUnitCode = ""
                     refreshServerLabel()
                     await prepareConnection()
-                    message = "该服务器需要重新识别机构码（已自动重试），请重新输入验证码登录"
+                    let detected = AppSettings.shared.server.unitCode
+                    message = detected.isEmpty
+                        ? "该服务器未识别到机构码，请到 设置 里手动填写后重试"
+                        : "已重新识别机构码：\(detected)，请重新输入验证码登录"
                     if needsCaptcha {
                         await loadCaptcha()
                     }

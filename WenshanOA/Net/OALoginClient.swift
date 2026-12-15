@@ -142,11 +142,17 @@ final class OALoginClient {
                 forHTTPHeaderField: "User-Agent"
             )
             guard let (data, _) = try? await session.data(for: request),
-                  let html = String(data: data, encoding: .utf8) else { continue }
+                  let html = String(data: data, encoding: .utf8) else {
+                OALog.log("fetchUnitCode \(path) 请求失败")
+                continue
+            }
             if let code = Self.parseUnitCode(from: html) {
+                OALog.log("fetchUnitCode \(path) -> \(code) (bytes=\(data.count))")
                 return code
             }
+            OALog.log("fetchUnitCode \(path) 未解析到机构码 (bytes=\(data.count))")
         }
+        OALog.log("fetchUnitCode 全部候选路径均失败")
         return nil
     }
 

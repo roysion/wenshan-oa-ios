@@ -97,6 +97,7 @@ final class AppSettings {
     static let shared = AppSettings()
 
     private enum Keys {
+        static let rememberPassword = "oa.rememberPassword"
         static let server = "oa.server"
         static let proxy = "oa.proxy"
         static let username = "oa.username"
@@ -128,6 +129,15 @@ final class AppSettings {
     /// 是否允许 Face ID 解锁已保存的账号密码
     var biometricsEnabled: Bool {
         didSet { defaults.set(biometricsEnabled, forKey: Keys.autoFillBiometrics) }
+    }
+
+    /// 登录后是否记住密码（默认开，所有账号一致）
+    var rememberPassword: Bool {
+        get {
+            if defaults.object(forKey: Keys.rememberPassword) == nil { return true }
+            return defaults.bool(forKey: Keys.rememberPassword)
+        }
+        set { defaults.set(newValue, forKey: Keys.rememberPassword) }
     }
 
     /// 是否自动从登录页识别机构码（默认开）
