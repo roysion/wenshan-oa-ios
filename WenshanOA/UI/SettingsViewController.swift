@@ -375,7 +375,7 @@ final class SettingsViewController: UIViewController {
     }
 
     @objc private func didTapSave() {
-        guard let (server, config) = collectConfiguration() else { return }
+        guard var (server, config) = collectConfiguration() else { return }
         let settings = AppSettings.shared
         let previous = settings.server
         if previous.host != server.host || previous.port != server.port {
@@ -399,7 +399,7 @@ final class SettingsViewController: UIViewController {
 
     @objc private func didTapTest() {
         guard !isTesting else { return }
-        guard let (server, config) = collectConfiguration() else { return }
+        guard var (server, config) = collectConfiguration() else { return }
         isTesting = true
         testButton.setTitle("正在测试…", for: .normal)
         statusLabel.text = "正在建立连接…"
