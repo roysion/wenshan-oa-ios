@@ -106,6 +106,7 @@ final class AccountStore {
 
         AppSettings.shared.server.host = account.host
         AppSettings.shared.server.port = account.port
+        AppSettings.shared.server.unitCode = AppSettings.shared.cachedUnitCode(host: account.host, port: account.port) ?? ""
 
         guard let text = KeychainStore.string(rawKey: "oa.cookies." + accountID),
               let data = Data(base64Encoded: text),

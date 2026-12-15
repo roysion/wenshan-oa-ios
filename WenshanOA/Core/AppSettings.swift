@@ -139,6 +139,18 @@ final class AppSettings {
         set { defaults.set(newValue, forKey: Keys.autoUnitCode) }
     }
 
+    /// 按服务器（host:port）缓存识别到的机构码
+    func cachedUnitCode(host: String, port: Int) -> String? {
+        let map = defaults.dictionary(forKey: "oa.unitCodes") as? [String: String] ?? [:]
+        return map["\(host):\(port)"]
+    }
+
+    func cacheUnitCode(_ code: String, host: String, port: Int) {
+        var map = defaults.dictionary(forKey: "oa.unitCodes") as? [String: String] ?? [:]
+        map["\(host):\(port)"] = code
+        defaults.set(map, forKey: "oa.unitCodes")
+    }
+
     /// 上次是否成功登录过（用于冷启动免登录，进入后若会话失效会自动退回登录页）
     var hasSession: Bool {
         get { defaults.bool(forKey: Keys.hasSession) }

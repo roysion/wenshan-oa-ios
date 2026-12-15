@@ -309,6 +309,9 @@ final class LoginViewController: UIViewController {
         let serverChanged = settings.server.host != account.host || settings.server.port != account.port
         settings.server.host = account.host
         settings.server.port = account.port
+        // 机构码跟着服务器走，避免把上一台服务器的机构码带过去
+        settings.server.unitCode = AppSettings.shared.cachedUnitCode(host: account.host, port: account.port) ?? ""
+        detectedUnitCode = settings.server.unitCode
         refreshServerLabel()
 
         if serverChanged {
@@ -478,6 +481,11 @@ final class LoginViewController: UIViewController {
                !detected.isEmpty {
                 detectedUnitCode = detected
                 AppSettings.shared.server.unitCode = detected
+                AppSettings.shared.cacheUnitCode(
+                    detected,
+                    host: AppSettings.shared.server.host,
+                    port: AppSettings.shared.server.port
+                )
                 refreshServerLabel()
             }
             let settings = try await client.fetchSettings()
@@ -558,12 +566,20 @@ final class LoginViewController: UIViewController {
         Task {
             defer { setBusy(false) }
             do {
-                var unitCode = AppSettings.shared.server.unitCode
+                var unitCode = AppSettings.shared.cachedUnitCode(
+                    host: AppSettings.shared.server.host,
+                    port: AppSettings.shared.server.port
+                ) ?? AppSettings.shared.server.unitCode
                 if AppSettings.shared.autoUnitCode,
                    let detected = try? await client.fetchUnitCode(),
                    !detected.isEmpty {
                     unitCode = detected
                     AppSettings.shared.server.unitCode = detected
+                    AppSettings.shared.cacheUnitCode(
+                        detected,
+                        host: AppSettings.shared.server.host,
+                        port: AppSettings.shared.server.port
+                    )
                 }
                 let sessionID = try await client.login(
                     username: username,
@@ -599,11 +615,22 @@ final class LoginViewController: UIViewController {
                 }
                 RootCoordinator.shared.showWorkspace(baseURL: base, sessionID: sessionID)
             } catch {
-                let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                showMessage(message)
-                if needsCaptcha {
+                var message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                // 机构码与服务器不匹配（例如从 7063 切到 7083）：清掉缓存并重新识别
+                if message.contains("组织机构") || message.contains("机构分组编码") {
+                    let server = AppSettings.shared.server
+                    AppSettings.shared.server.unitCode = ""
+                    detectedUnitCode = ""
+                    refreshServerLabel()
+                    await prepareConnection()
+                    message = "该服务器需要重新识别机构码（已自动重试），请重新输入验证码登录"
+                    if needsCaptcha {
+                        await loadCaptcha()
+                    }
+                } else if needsCaptcha {
                     await loadCaptcha()
                 }
+                showMessage(message)
             }
         }
     }

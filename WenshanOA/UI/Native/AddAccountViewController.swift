@@ -152,6 +152,7 @@ final class AddAccountViewController: UIViewController {
         showMessage("正在连接 \(target.host):\(target.port)…")
         AppSettings.shared.server.host = target.host
         AppSettings.shared.server.port = target.port
+        AppSettings.shared.server.unitCode = AppSettings.shared.cachedUnitCode(host: target.host, port: target.port) ?? "" 
         await ProxyManager.shared.restartAfterSettingsChange()
         spinner.stopAnimating()
 
@@ -168,6 +169,7 @@ final class AddAccountViewController: UIViewController {
            let detected = try? await client.fetchUnitCode(),
            !detected.isEmpty {
             AppSettings.shared.server.unitCode = detected
+            AppSettings.shared.cacheUnitCode(detected, host: target.host, port: target.port)
             showMessage("已识别机构码：\(detected)")
         }
         if let settings = try? await client.fetchSettings() {

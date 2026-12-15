@@ -377,6 +377,10 @@ final class SettingsViewController: UIViewController {
     @objc private func didTapSave() {
         guard let (server, config) = collectConfiguration() else { return }
         let settings = AppSettings.shared
+        let previous = settings.server
+        if previous.host != server.host || previous.port != server.port {
+            server.unitCode = AppSettings.shared.cachedUnitCode(host: server.host, port: server.port) ?? ""
+        }
         settings.server = server
         settings.proxy = config
 
@@ -402,6 +406,10 @@ final class SettingsViewController: UIViewController {
         statusLabel.textColor = Theme.textSecondary
 
         let settings = AppSettings.shared
+        let previous = settings.server
+        if previous.host != server.host || previous.port != server.port {
+            server.unitCode = AppSettings.shared.cachedUnitCode(host: server.host, port: server.port) ?? ""
+        }
         settings.server = server
         settings.proxy = config
 
