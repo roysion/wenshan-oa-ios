@@ -43,6 +43,7 @@ final class LoginViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = Theme.background
+        AccountStore.shared.rebuildPasswordIndex()
         buildUI()
         restoreState()
         registerNotifications()

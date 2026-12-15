@@ -156,9 +156,18 @@ final class AccountStore {
 
     func password(for account: OAAccount) -> String? {
         let exact = KeychainStore.string(rawKey: passwordKey(account)) ?? ""
-        if !exact.isEmpty { return exact }
         let byUser = KeychainStore.string(rawKey: userPasswordKey(account.username)) ?? ""
-        return byUser.isEmpty ? nil : byUser
+        if !exact.isEmpty {
+            // 顺手补齐用户名级索引
+            if byUser.isEmpty { KeychainStore.setString(exact, rawKey: userPasswordKey(account.username)) }
+            return exact
+        }
+        if !byUser.isEmpty {
+            // 顺手补齐该账号的精确 key（地址/端口变过也能命中）
+            KeychainStore.setString(byUser, rawKey: passwordKey(account))
+            return byUser
+        }
+        return nil
     }
 
     func removePassword(for account: OAAccount) {
@@ -176,6 +185,32 @@ final class AccountStore {
 
     private func userPasswordKey(_ username: String) -> String {
         "oa.password.user.\(username)"
+    }
+
+    /// 重建密码索引：把「账号@IP:端口」级密码同步成「用户名」级，反之亦然
+    /// 解决切换内外网地址/端口后密码找不到、以及老版本账号只有精确 key 的问题
+    func rebuildPasswordIndex() {
+        let keys = KeychainStore.accounts(withPrefix: "oa.password.")
+        var userValues: [String: String] = [:]
+        for key in keys where !key.hasPrefix("oa.password.user.") {
+            guard let atIndex = key.lastIndex(of: "@") else { continue }
+            let username = String(key[key.index(key.startIndex, offsetBy: "oa.password.".count)..<atIndex])
+            guard !username.isEmpty else { continue }
+            if let value = KeychainStore.string(rawKey: key), !value.isEmpty {
+                userValues[username] = value
+            }
+        }
+        for (username, value) in userValues {
+            KeychainStore.setString(value, rawKey: userPasswordKey(username))
+        }
+        // 反向：用户名级有值的，补齐每个账号的精确 key
+        for account in accounts {
+            if let exact = KeychainStore.string(rawKey: passwordKey(account)), !exact.isEmpty {
+                KeychainStore.setString(exact, rawKey: userPasswordKey(account.username))
+            } else if let byUser = KeychainStore.string(rawKey: userPasswordKey(account.username)), !byUser.isEmpty {
+                KeychainStore.setString(byUser, rawKey: passwordKey(account))
+            }
+        }
     }
 
     /// 把旧版本的全局密码迁移到当前账号，然后清掉旧值

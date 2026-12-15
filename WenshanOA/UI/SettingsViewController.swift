@@ -395,6 +395,7 @@ final class SettingsViewController: UIViewController {
         }
         settings.server = server
         settings.proxy = config
+        AccountStore.shared.rebuildPasswordIndex()
 
         saveButton.isEnabled = false
         statusLabel.text = "正在应用配置…"

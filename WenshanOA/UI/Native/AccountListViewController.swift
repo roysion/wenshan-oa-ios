@@ -7,6 +7,7 @@ final class AccountListViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        AccountStore.shared.rebuildPasswordIndex()
         title = "账号管理"
         view.backgroundColor = Theme.background
         navigationItem.largeTitleDisplayMode = .never
